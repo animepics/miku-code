@@ -1,0 +1,306 @@
+import Darwin
+import Foundation
+import XCTest
+@testable import MikuCodeApp
+
+final class PTYProcessTests: XCTestCase {
+    func testShellRoundTripResizeAndExitStatus() throws {
+        let outputReceived = expectation(description: "PTY output")
+        let processExited = expectation(description: "PTY exit")
+        let capture = PTYCapture(token: "__MIKU_PTY_OK__", expectation: outputReceived)
+        let exitStatus = LockedValue<Int32>()
+
+        let process = try PTYProcess.launch(
+            shell: "/bin/zsh",
+            columns: 40,
+            rows: 12,
+            onOutput: { data in capture.append(data) },
+            onExit: { status in
+                exitStatus.set(status)
+                processExited.fulfill()
+            }
+        )
+
+        XCTAssertNoThrow(try process.resize(columns: 100, rows: 30))
+        try process.write(Data("printf '__MIKU_PTY_OK__\\n'; exit 7\n".utf8))
+        wait(for: [outputReceived, processExited], timeout: 5)
+
+        XCTAssertTrue(capture.text.contains("__MIKU_PTY_OK__"))
+        XCTAssertEqual(exitStatus.value, 7)
+        XCTAssertThrowsError(try process.write(Data("echo late\n".utf8))) {
+            XCTAssertEqual($0 as? TerminalSessionError, .notRunning)
+        }
+    }
+
+    func testStopRejectsFurtherInput() throws {
+        let process = try PTYProcess.launch(
+            shell: "/bin/zsh",
+            onOutput: { _ in },
+            onExit: { _ in }
+        )
+
+        process.stop()
+
+        XCTAssertThrowsError(try process.write(Data("echo late\n".utf8))) {
+            XCTAssertEqual($0 as? TerminalSessionError, .notRunning)
+        }
+        XCTAssertThrowsError(try process.resize(columns: 80, rows: 24)) {
+            XCTAssertEqual($0 as? TerminalSessionError, .notRunning)
+        }
+    }
+
+    func testStopAndDrainDeliversOutputAlreadyQueuedByPTY() throws {
+        let firstOutput = expectation(description: "first PTY output")
+        let stopped = expectation(description: "PTY stopped and drained")
+        let marker = "__MIKU_STOP_DRAINED__"
+        let capture = BlockingPTYCapture(firstOutput: firstOutput)
+        let process = try PTYProcess.launch(
+            shell: "/bin/zsh",
+            onOutput: { data in capture.append(data) },
+            onExit: { _ in }
+        )
+        let command = "printf '%20000s\(marker)\\n' ''; while true; do sleep 1; done\n"
+        try process.write(Data(command.utf8))
+        wait(for: [firstOutput], timeout: 5)
+        usleep(100_000)
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            process.stopAndDrain()
+            stopped.fulfill()
+        }
+        capture.releaseFirstOutput()
+        wait(for: [stopped], timeout: 5)
+
+        XCTAssertTrue(
+            capture.text.contains(marker),
+            "Expected final queued PTY bytes to be delivered before stop returned"
+        )
+    }
+
+    func testStopForceKillsChildAfterProcessIsReleased() throws {
+        let pidReceived = expectation(description: "child PID")
+        let capture = PTYPIDCapture(expectation: pidReceived)
+        var process: PTYProcess? = try PTYProcess.launch(
+            shell: "/bin/zsh",
+            onOutput: { data in capture.append(data) },
+            onExit: { _ in }
+        )
+        let command = "trap '' HUP; printf '\n__MIKU_CHILD_PID__%d\n' $$; "
+            + "while true; do sleep 0.1; done\n"
+        try process?.write(Data(command.utf8))
+        wait(for: [pidReceived], timeout: 5)
+        let processID = try XCTUnwrap(capture.processID)
+        defer {
+            if Darwin.kill(processID, 0) == 0 {
+                _ = Darwin.kill(processID, SIGKILL)
+            }
+        }
+
+        process?.stop()
+        process = nil
+
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(3))
+        while Darwin.kill(processID, 0) == 0, clock.now < deadline {
+            usleep(20_000)
+        }
+        let result = Darwin.kill(processID, 0)
+        XCTAssertEqual(result, -1)
+        if result == -1 {
+            XCTAssertEqual(errno, ESRCH)
+        }
+    }
+
+    func testStopReturnsAndReapsHUPIgnoringContinuousOutputChild() throws {
+        let pidReceived = expectation(description: "continuous-output child PID")
+        let stopReturned = expectation(description: "stop returned")
+        let capture = PTYPIDCapture(expectation: pidReceived)
+        let stopDuration = LockedValue<Duration>()
+        let process = try PTYProcess.launch(
+            shell: "/bin/zsh",
+            onOutput: { data in capture.append(data) },
+            onExit: { _ in }
+        )
+        let command = "trap '' HUP; printf '\n__MIKU_CHILD_PID__%d\n' $$; "
+            + "while :; do printf '0123456789abcdef0123456789abcdef'; done\n"
+        try process.write(Data(command.utf8))
+        wait(for: [pidReceived], timeout: 5)
+        let processID = try XCTUnwrap(capture.processID)
+        defer {
+            if Darwin.kill(processID, 0) == 0 {
+                _ = Darwin.kill(processID, SIGKILL)
+            }
+            _ = Self.waitForProcessToDisappear(processID, timeout: .seconds(2))
+        }
+
+        let clock = ContinuousClock()
+        let stopStarted = clock.now
+        DispatchQueue.global(qos: .userInitiated).async {
+            process.stop()
+            stopDuration.set(stopStarted.duration(to: clock.now))
+            stopReturned.fulfill()
+        }
+        wait(for: [stopReturned], timeout: 2)
+
+        let duration = try XCTUnwrap(stopDuration.value)
+        XCTAssertLessThan(
+            duration,
+            .seconds(2),
+            "stop must remain bounded while the child continuously fills the PTY"
+        )
+        XCTAssertTrue(
+            Self.waitForProcessToDisappear(processID, timeout: .seconds(3)),
+            "Expected the HUP-ignoring child to be force-killed and reaped"
+        )
+    }
+
+    private static func waitForProcessToDisappear(
+        _ processID: pid_t,
+        timeout: Duration
+    ) -> Bool {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        repeat {
+            if Darwin.kill(processID, 0) == -1 {
+                return errno == ESRCH
+            }
+            usleep(20_000)
+        } while clock.now < deadline
+        return false
+    }
+}
+
+private final class BlockingPTYCapture: @unchecked Sendable {
+    private let lock = NSLock()
+    private let firstOutput: XCTestExpectation
+    private let firstOutputGate = DispatchSemaphore(value: 0)
+    private var data = Data()
+    private var isFirstOutput = true
+
+    init(firstOutput: XCTestExpectation) {
+        self.firstOutput = firstOutput
+    }
+
+    var text: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    func append(_ chunk: Data) {
+        lock.lock()
+        data.append(chunk)
+        let shouldBlock = isFirstOutput
+        isFirstOutput = false
+        lock.unlock()
+        if shouldBlock {
+            firstOutput.fulfill()
+            firstOutputGate.wait()
+        }
+    }
+
+    func releaseFirstOutput() {
+        firstOutputGate.signal()
+    }
+}
+
+private final class PTYCapture: @unchecked Sendable {
+    private let lock = NSLock()
+    private let token: String
+    private let expectation: XCTestExpectation
+    private var data = Data()
+    private var fulfilled = false
+
+    init(token: String, expectation: XCTestExpectation) {
+        self.token = token
+        self.expectation = expectation
+    }
+
+    var text: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    func append(_ chunk: Data) {
+        lock.lock()
+        data.append(chunk)
+        let shouldFulfill = !fulfilled && String(decoding: data, as: UTF8.self).contains(token)
+        fulfilled = fulfilled || shouldFulfill
+        lock.unlock()
+        if shouldFulfill {
+            expectation.fulfill()
+        }
+    }
+}
+
+private final class LockedValue<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storedValue: Value?
+
+    var value: Value? {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedValue
+    }
+
+    func set(_ value: Value) {
+        lock.lock()
+        storedValue = value
+        lock.unlock()
+    }
+}
+
+private final class PTYPIDCapture: @unchecked Sendable {
+    private static let marker = "__MIKU_CHILD_PID__"
+
+    private let lock = NSLock()
+    private let expectation: XCTestExpectation
+    private var data = Data()
+    private var fulfilled = false
+    private var storedProcessID: pid_t?
+
+    init(expectation: XCTestExpectation) {
+        self.expectation = expectation
+    }
+
+    var processID: pid_t? {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedProcessID
+    }
+
+    func append(_ chunk: Data) {
+        lock.lock()
+        guard !fulfilled else {
+            lock.unlock()
+            return
+        }
+        data.append(chunk)
+        var shouldFulfill = false
+        if let processID = Self.extractProcessID(from: String(decoding: data, as: UTF8.self)) {
+            storedProcessID = processID
+            fulfilled = true
+            shouldFulfill = true
+        }
+        lock.unlock()
+        if shouldFulfill {
+            expectation.fulfill()
+        }
+    }
+
+    private static func extractProcessID(from text: String) -> pid_t? {
+        var searchStart = text.startIndex
+        while let range = text.range(
+            of: marker,
+            range: searchStart ..< text.endIndex
+        ) {
+            let digits = text[range.upperBound...].prefix { $0.isNumber }
+            if let processID = pid_t(digits) {
+                return processID
+            }
+            searchStart = range.upperBound
+        }
+        return nil
+    }
+}
