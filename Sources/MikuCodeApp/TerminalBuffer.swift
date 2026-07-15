@@ -12,6 +12,7 @@ struct TerminalBuffer: Sendable {
     private var style = TerminalStyle.default
     private var parser = TerminalANSIParser()
     private var utf8Decoder = TerminalUTF8Decoder()
+    private(set) var isBracketedPasteEnabled = false
 
     init(maxLines: Int = 2_000, maxCells: Int = 200_000) {
         self.maxLines = max(1, maxLines)
@@ -26,7 +27,7 @@ struct TerminalBuffer: Sendable {
     }
 
     mutating func restore(snapshot: TerminalSnapshot) {
-        clear()
+        reset()
         let lines = snapshot.lines.isEmpty ? [TerminalLine()] : snapshot.lines
         currentLine = lines.last ?? TerminalLine()
         completedLines = Array(lines.dropLast())
@@ -34,6 +35,11 @@ struct TerminalBuffer: Sendable {
         enforceBounds()
         cursor = currentLine.cells.count
         savedCursor = cursor
+    }
+
+    mutating func reset() {
+        clear()
+        isBracketedPasteEnabled = false
     }
 
     mutating func ingest(_ string: String) {
@@ -61,11 +67,13 @@ struct TerminalBuffer: Sendable {
         case let .ground(byte):
             consumeGround(byte)
         case .clear:
-            clear()
+            reset()
         case .saveCursor:
             savedCursor = cursor
         case .restoreCursor:
             cursor = min(savedCursor, currentLine.cells.count)
+        case let .bracketedPaste(enabled):
+            isBracketedPasteEnabled = enabled
         case let .csi(parameters, final):
             handleCSI(parameters: parameters, final: final)
         }
@@ -103,10 +111,16 @@ struct TerminalBuffer: Sendable {
     private mutating func write(_ glyph: String) {
         guard let scalar = glyph.unicodeScalars.first else { return }
         let width = TerminalColumnWidth.width(of: scalar)
+        if width == 2,
+           let base = baseCellIndexBeforeCursor(),
+           TerminalColumnWidth.shouldJoin(scalar, to: currentLine.cells[base].glyph) {
+            if currentLine.cells[base].glyph.unicodeScalars.count < Self.maximumScalarsPerCell {
+                currentLine.cells[base].glyph.append(glyph)
+            }
+            return
+        }
         if width == 0 {
-            var base = min(cursor, currentLine.cells.count) - 1
-            while base >= 0, currentLine.cells[base].isContinuation { base -= 1 }
-            if base >= 0,
+            if let base = baseCellIndexBeforeCursor(),
                currentLine.cells[base].glyph.unicodeScalars.count < Self.maximumScalarsPerCell {
                 currentLine.cells[base].glyph.append(glyph)
             }
@@ -141,20 +155,22 @@ struct TerminalBuffer: Sendable {
         }
         cursor = nextCursor
     }
+
+    private func baseCellIndexBeforeCursor() -> Int? {
+        var index = min(cursor, currentLine.cells.count) - 1
+        while index >= 0, currentLine.cells[index].isContinuation {
+            index -= 1
+        }
+        return index >= 0 ? index : nil
+    }
+
     private mutating func clearWideGlyph(at column: Int) {
         guard currentLine.cells.indices.contains(column) else { return }
-        if currentLine.cells[column].isContinuation {
-            if column > 0 {
-                currentLine.cells[column - 1] = TerminalCell(glyph: " ", style: .default)
-            }
-            currentLine.cells[column] = TerminalCell(glyph: " ", style: .default)
-        } else if currentLine.cells.indices.contains(currentLine.cells.index(after: column)),
-                  currentLine.cells[currentLine.cells.index(after: column)].isContinuation {
-            currentLine.cells[column] = TerminalCell(glyph: " ", style: .default)
-            currentLine.cells[currentLine.cells.index(after: column)] = TerminalCell(
-                glyph: " ",
-                style: .default
-            )
+        let start = currentLine.cells[column].isContinuation ? max(0, column - 1) : column
+        currentLine.cells[start] = TerminalCell(glyph: " ", style: .default)
+        if currentLine.cells.indices.contains(start + 1),
+           currentLine.cells[start + 1].isContinuation {
+            currentLine.cells[start + 1] = TerminalCell(glyph: " ", style: .default)
         }
     }
     private mutating func lineFeed() {
@@ -234,14 +250,17 @@ struct TerminalBuffer: Sendable {
                 ? currentLine.cells.index(after: cursor)
                 : currentLine.cells.endIndex
             for index in 0 ..< end {
-                currentLine.cells[index] = TerminalCell(glyph: " ", style: .default)
+                clearWideGlyph(at: index)
             }
         case 2:
             currentLine.cells.removeAll(keepingCapacity: true)
             cursor = 0
         default:
             if cursor < currentLine.cells.count {
-                currentLine.cells.removeSubrange(cursor...)
+                let start = currentLine.cells[cursor].isContinuation
+                    ? max(0, cursor - 1)
+                    : cursor
+                currentLine.cells.removeSubrange(start...)
             }
         }
     }

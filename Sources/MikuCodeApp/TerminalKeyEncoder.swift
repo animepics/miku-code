@@ -61,6 +61,14 @@ enum TerminalKeyEncoder {
         }
     }
 
+    static func encodePaste(_ data: Data, bracketedPasteEnabled: Bool) -> Data {
+        guard bracketedPasteEnabled, !data.isEmpty else { return data }
+        var wrapped = Data([0x1B, 0x5B, 0x32, 0x30, 0x30, 0x7E])
+        wrapped.append(data)
+        wrapped.append(contentsOf: [0x1B, 0x5B, 0x32, 0x30, 0x31, 0x7E])
+        return wrapped
+    }
+
     private static func encodeCharacters(
         _ characters: String,
         modifiers: TerminalKeyEvent.Modifiers

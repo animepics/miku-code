@@ -39,6 +39,10 @@ struct TerminalLine: Codable, Equatable, Sendable {
             let width = TerminalColumnWidth.width(of: scalar)
             if width == 0, let base = cells.lastIndex(where: { !$0.isContinuation }) {
                 cells[base].glyph.append(glyph)
+            } else if width == 2,
+                      let base = cells.lastIndex(where: { !$0.isContinuation }),
+                      TerminalColumnWidth.shouldJoin(scalar, to: cells[base].glyph) {
+                cells[base].glyph.append(glyph)
             } else {
                 cells.append(TerminalCell(glyph: glyph, style: style))
                 if width == 2 {

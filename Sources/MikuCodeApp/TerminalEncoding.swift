@@ -3,28 +3,37 @@ import Foundation
 enum TerminalColumnWidth {
     static func width(of scalar: Unicode.Scalar) -> Int {
         let value = scalar.value
-        if isZeroWidth(value) { return 0 }
-        if isWide(value) { return 2 }
+        if value <= 0x1F || (0x7F ... 0x9F).contains(value) {
+            return 0
+        }
+        if isZeroWidth(scalar) { return 0 }
+        if scalar.properties.isEmojiPresentation || isWide(value) { return 2 }
         return 1
     }
 
-    private static func isZeroWidth(_ value: UInt32) -> Bool {
-        switch value {
-        case 0x0300 ... 0x036F,
-             0x1AB0 ... 0x1AFF,
-             0x1DC0 ... 0x1DFF,
-             0x200B ... 0x200F,
-             0x202A ... 0x202E,
-             0x2060 ... 0x206F,
-             0x20D0 ... 0x20FF,
-             0x1F3FB ... 0x1F3FF,
-             0xFE00 ... 0xFE0F,
-             0xFE20 ... 0xFE2F,
-             0xE0100 ... 0xE01EF:
-            true
-        default:
-            false
+    static func shouldJoin(_ scalar: Unicode.Scalar, to glyph: String) -> Bool {
+        guard let previous = glyph.unicodeScalars.last else { return false }
+        if previous.value == 0x200D {
+            return scalar.properties.isEmoji || isWide(scalar.value)
         }
+        guard isRegionalIndicator(scalar.value), glyph.unicodeScalars.count == 1 else {
+            return false
+        }
+        return isRegionalIndicator(previous.value)
+    }
+
+    private static func isZeroWidth(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .nonspacingMark, .spacingMark, .enclosingMark:
+            return true
+        default:
+            return scalar.properties.isDefaultIgnorableCodePoint
+                || scalar.properties.isEmojiModifier
+        }
+    }
+
+    private static func isRegionalIndicator(_ value: UInt32) -> Bool {
+        (0x1F1E6 ... 0x1F1FF).contains(value)
     }
 
     private static func isWide(_ value: UInt32) -> Bool {

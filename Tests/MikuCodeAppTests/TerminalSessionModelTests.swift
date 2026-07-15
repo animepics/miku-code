@@ -55,4 +55,29 @@ final class TerminalSessionModelTests: XCTestCase {
             "snapshot=\(saved.snapshot.plainText.debugDescription)"
         )
     }
+
+    func testSessionTracksBracketedPasteModeFromTerminalOutput() async throws {
+        let session = TerminalSessionModel(shell: "/bin/sh")
+        session.start()
+        defer { session.stop() }
+        XCTAssertTrue(session.isRunning)
+
+        session.submit("printf '\\033[?2004h'")
+        try await waitUntil { session.isBracketedPasteEnabled }
+
+        session.submit("printf '\\033[?2004l'")
+        try await waitUntil { !session.isBracketedPasteEnabled }
+    }
+
+    private func waitUntil(
+        timeout: Duration = .seconds(5),
+        condition: () -> Bool
+    ) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while !condition(), clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(condition())
+    }
 }

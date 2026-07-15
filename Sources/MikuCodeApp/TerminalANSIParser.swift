@@ -4,6 +4,7 @@ struct TerminalANSIParser: Sendable {
         case clear
         case saveCursor
         case restoreCursor
+        case bracketedPaste(enabled: Bool)
         case csi(parameters: [Int], final: UInt8)
     }
 
@@ -95,6 +96,11 @@ struct TerminalANSIParser: Sendable {
         if (0x40 ... 0x7E).contains(byte) {
             let parameters = Self.parseParameters(csiBytes)
             state = .ground
+            if (byte == 0x68 || byte == 0x6C),
+               csiBytes.first == 0x3F,
+               parameters.contains(2004) {
+                return .bracketedPaste(enabled: byte == 0x68)
+            }
             return .csi(parameters: parameters, final: byte)
         }
         if csiBytes.count < 64 {

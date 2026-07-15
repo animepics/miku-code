@@ -2,6 +2,13 @@ import XCTest
 @testable import MikuCodeApp
 
 final class TerminalBufferTests: XCTestCase {
+    func testReportsASCIICombiningEmojiAndCJKDisplayWidths() {
+        XCTAssertEqual(TerminalColumnWidth.width(of: "A"), 1)
+        XCTAssertEqual(TerminalColumnWidth.width(of: "\u{0301}"), 0)
+        XCTAssertEqual(TerminalColumnWidth.width(of: "🎵"), 2)
+        XCTAssertEqual(TerminalColumnWidth.width(of: "한"), 2)
+    }
+
     func testNormalizesANSIColorsAndOSCMetadata() {
         var buffer = TerminalBuffer()
 
@@ -82,6 +89,27 @@ final class TerminalBufferTests: XCTestCase {
 
         XCTAssertEqual(buffer.snapshot.plainText, "한Z")
         XCTAssertEqual(buffer.storedCellCount, 3)
+    }
+
+    func testErasingFromWideCharacterContinuationRemovesWholeGlyph() {
+        var buffer = TerminalBuffer()
+        buffer.ingest("界\r\u{1B}[1C\u{1B}[K")
+
+        XCTAssertEqual(buffer.snapshot.plainText, "")
+        XCTAssertTrue(buffer.snapshot.lines[0].cells.allSatisfy { !$0.isContinuation })
+    }
+
+    func testRecognizesDECBracketedPasteModeAcrossChunks() {
+        var buffer = TerminalBuffer()
+        buffer.ingest(Data([0x1B, 0x5B, 0x3F, 0x32]))
+        XCTAssertFalse(buffer.isBracketedPasteEnabled)
+
+        buffer.ingest("004h")
+        XCTAssertTrue(buffer.isBracketedPasteEnabled)
+        XCTAssertEqual(buffer.snapshot.plainText, "")
+
+        buffer.ingest("\u{1B}[?2004l")
+        XCTAssertFalse(buffer.isBracketedPasteEnabled)
     }
 
     func testCapsCombiningScalarsWithoutGrowingStoredCells() {

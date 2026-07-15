@@ -60,6 +60,21 @@ final class TerminalKeyEncoderTests: XCTestCase {
         XCTAssertNil(encode(.characters("1"), modifiers: .control))
     }
 
+    func testWrapsPasteOnlyWhenBracketedPasteIsEnabled() {
+        let paste = Data("one\ntwo".utf8)
+
+        XCTAssertEqual(
+            TerminalKeyEncoder.encodePaste(paste, bracketedPasteEnabled: false),
+            paste
+        )
+        XCTAssertEqual(
+            Array(TerminalKeyEncoder.encodePaste(paste, bracketedPasteEnabled: true)),
+            [0x1B, 0x5B, 0x32, 0x30, 0x30, 0x7E]
+                + Array(paste)
+                + [0x1B, 0x5B, 0x32, 0x30, 0x31, 0x7E]
+        )
+    }
+
     private func bytes(
         for key: TerminalKeyEvent.Key,
         modifiers: TerminalKeyEvent.Modifiers = []

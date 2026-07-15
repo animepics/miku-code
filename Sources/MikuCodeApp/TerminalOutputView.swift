@@ -12,6 +12,7 @@ struct SelectableTerminalOutput: NSViewRepresentable {
     let onPreviousMatch: () -> Void
     let onClear: () -> Void
     let onRawInput: (Data) -> Void
+    let onPaste: (Data) -> Void
     let onResize: (Int, Int) -> Void
 
     func makeNSView(context: Context) -> TerminalOutputHostView {
@@ -26,6 +27,7 @@ struct SelectableTerminalOutput: NSViewRepresentable {
         host.onPreviousMatch = onPreviousMatch
         host.onClear = onClear
         host.onRawInput = onRawInput
+        host.onPaste = onPaste
         host.onResize = onResize
         host.update(
             attributedText: TerminalAttributedText.make(
@@ -52,6 +54,7 @@ final class TerminalOutputHostView: NSView {
     var onPreviousMatch: (() -> Void)? { didSet { textView.onPreviousMatch = onPreviousMatch } }
     var onClear: (() -> Void)? { didSet { textView.onClear = onClear } }
     var onRawInput: ((Data) -> Void)? { didSet { textView.onRawInput = onRawInput } }
+    var onPaste: ((Data) -> Void)? { didSet { textView.onPaste = onPaste } }
     var onResize: ((Int, Int) -> Void)?
 
     override init(frame frameRect: NSRect) {

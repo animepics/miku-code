@@ -8,6 +8,7 @@ final class TerminalOutputTextView: NSTextView {
     var onPreviousMatch: (() -> Void)?
     var onClear: (() -> Void)?
     var onRawInput: ((Data) -> Void)?
+    var onPaste: ((Data) -> Void)?
 
     func configureForTerminalOutput() {
         isEditable = false
@@ -69,6 +70,16 @@ final class TerminalOutputTextView: NSTextView {
             return
         }
         super.keyDown(with: event)
+    }
+
+    override func paste(_ sender: Any?) {
+        guard let onPaste,
+              let string = NSPasteboard.general.string(forType: .string)
+        else {
+            super.paste(sender)
+            return
+        }
+        onPaste(Data(string.utf8))
     }
 
     private func terminalKeyEvent(for event: NSEvent) -> TerminalKeyEvent? {

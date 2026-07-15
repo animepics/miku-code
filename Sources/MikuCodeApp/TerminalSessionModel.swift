@@ -6,6 +6,7 @@ final class TerminalSessionModel: ObservableObject {
     @Published private(set) var snapshot = TerminalSnapshot(lines: [TerminalLine()])
     @Published private(set) var statusText = "STOPPED"
     @Published private(set) var isRunning = false
+    @Published private(set) var isBracketedPasteEnabled = false
 
     private var buffer = TerminalBuffer()
     private var lifecycle = TerminalSessionLifecycle()
@@ -28,19 +29,22 @@ final class TerminalSessionModel: ObservableObject {
         guard !isRunning else { return }
         generation += 1
         let currentGeneration = generation
+        isBracketedPasteEnabled = false
         do {
             if let state = try persistence.load(shell: shell) {
                 buffer.restore(snapshot: state.snapshot)
                 lastSize = (state.columns, state.rows)
             } else {
-                buffer.clear()
+                buffer.reset()
                 lastSize = (80, 24)
             }
+            isBracketedPasteEnabled = buffer.isBracketedPasteEnabled
             publishSnapshot()
         } catch {
             reportPersistenceError("load", error: error)
-            buffer.clear()
+            buffer.reset()
             lastSize = (80, 24)
+            isBracketedPasteEnabled = buffer.isBracketedPasteEnabled
             publishSnapshot()
         }
 
@@ -95,6 +99,16 @@ final class TerminalSessionModel: ObservableObject {
         }
     }
 
+    func sendPaste(_ data: Data) {
+        guard !data.isEmpty else { return }
+        sendRawInput(
+            TerminalKeyEncoder.encodePaste(
+                data,
+                bracketedPasteEnabled: isBracketedPasteEnabled
+            )
+        )
+    }
+
     func resize(columns: Int, rows: Int) {
         guard isRunning else { return }
         if lastSize?.columns == columns, lastSize?.rows == rows { return }
@@ -129,6 +143,7 @@ final class TerminalSessionModel: ObservableObject {
             try? lifecycle.stop()
         }
         isRunning = false
+        isBracketedPasteEnabled = false
         statusText = "STOPPED"
     }
 
@@ -138,6 +153,7 @@ final class TerminalSessionModel: ObservableObject {
         for chunk in chunks {
             buffer.ingest(chunk)
         }
+        isBracketedPasteEnabled = buffer.isBracketedPasteEnabled
         publishSnapshot()
     }
 

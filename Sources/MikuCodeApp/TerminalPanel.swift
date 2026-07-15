@@ -133,6 +133,7 @@ struct TerminalPanel: View {
             onPreviousMatch: { jump(.backward) },
             onClear: { clear() },
             onRawInput: { session.sendRawInput($0) },
+            onPaste: { session.sendPaste($0) },
             onResize: { columns, rows in
                 session.resize(columns: columns, rows: rows)
             }
