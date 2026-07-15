@@ -9,6 +9,11 @@ final class PTYProcess: @unchecked Sendable {
     typealias WriteOperation = @Sendable (Int32, UnsafeRawBufferPointer) -> PTYWriteResult
 
     static let outboundCapacity = 1_048_576
+    private static let defaultWorkingDirectory: String? = {
+        let desktop = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Desktop", isDirectory: true)
+        return FileManager.default.fileExists(atPath: desktop.path) ? desktop.path : nil
+    }()
 
     private static let forceStopQueue = DispatchQueue(
         label: "io.mikucode.terminal.pty.force-stop",
@@ -38,6 +43,7 @@ final class PTYProcess: @unchecked Sendable {
         shell: String,
         columns: Int = 80,
         rows: Int = 24,
+        workingDirectory: String? = defaultWorkingDirectory,
         onOutput: @escaping OutputHandler,
         onExit: @escaping ExitHandler,
         onInputError: @escaping InputErrorHandler = { _ in }
@@ -50,6 +56,12 @@ final class PTYProcess: @unchecked Sendable {
         defer {
             free(shellPath)
             free(loginArgument)
+        }
+        let workingDirectoryPath = workingDirectory.flatMap { strdup($0) }
+        defer {
+            if let workingDirectoryPath {
+                free(workingDirectoryPath)
+            }
         }
         var arguments: [UnsafeMutablePointer<CChar>?] = [
             shellPath,
@@ -88,6 +100,9 @@ final class PTYProcess: @unchecked Sendable {
         }
 
         if pid == 0 {
+            if let workingDirectoryPath {
+                _ = chdir(workingDirectoryPath)
+            }
             execve(shellPath, &arguments, &environmentPointers)
             _exit(127)
         }

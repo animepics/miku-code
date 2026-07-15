@@ -44,6 +44,23 @@ final class TerminalSessionModelTests: XCTestCase {
         XCTAssertNotEqual(session.statusText, "INPUT ERROR")
     }
 
+    func testNewSessionStartsInDesktopDirectory() async throws {
+        let desktopPath = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Desktop", isDirectory: true)
+            .path
+        let session = TerminalSessionModel(
+            persistence: TerminalSessionPersistence(url: nil),
+            shell: "/bin/sh"
+        )
+        session.start()
+        defer { session.stop() }
+
+        session.submit("pwd")
+        try await waitUntil {
+            session.snapshot.plainText.contains(desktopPath)
+        }
+    }
+
     func testNaturalExitPersistsAllOutputBeforeExitStatus() async throws {
         let marker = "__MIKU_NATURAL_EXIT_PERSISTED__"
         let url = FileManager.default.temporaryDirectory

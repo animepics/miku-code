@@ -4,6 +4,27 @@ import XCTest
 
 @MainActor
 final class AppShellPolicyTests: XCTestCase {
+    func testApplicationLaunchPromotesIdleMikuAboveOtherWindows() {
+        let coordinator = MikuPanelCoordinator(
+            screenFrame: CGRect(x: 0, y: 0, width: 1_280, height: 800),
+            terminalSession: TerminalSessionModel(
+                persistence: TerminalSessionPersistence(url: nil),
+                shell: "/bin/sh"
+            ),
+            ordersFront: false
+        )
+        let delegate = MikuApplicationDelegate(
+            displayFrameProvider: { coordinator.panel.frame },
+            coordinatorFactory: { _ in coordinator }
+        )
+
+        delegate.applicationDidFinishLaunching(
+            Notification(name: NSApplication.didFinishLaunchingNotification)
+        )
+
+        XCTAssertEqual(coordinator.panel.level, .floating)
+    }
+
     func testCoordinatorRetainsOnePanelAcrossOpenAndClose() {
         let session = TerminalSessionModel(
             persistence: TerminalSessionPersistence(url: nil),

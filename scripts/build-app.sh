@@ -14,13 +14,12 @@ case "$configuration" in
 esac
 
 cd "$root_dir"
+swift build --configuration "$configuration"
 bin_dir=$(swift build --configuration "$configuration" --show-bin-path)
 
 rm -rf "$output_dir"
 mkdir -p "$output_dir/Contents/MacOS" "$output_dir/Contents/Resources"
 cp "$bin_dir/MikuCodeApp" "$output_dir/Contents/MacOS/MikuCodeApp"
-cp -R "$bin_dir/MikuCodeApp_MikuCodeApp.bundle" \
-    "$output_dir/MikuCodeApp_MikuCodeApp.bundle"
 cp -R "$bin_dir/MikuCodeApp_MikuCodeApp.bundle" \
     "$output_dir/Contents/Resources/MikuCodeApp_MikuCodeApp.bundle"
 cp "$root_dir/Sources/MikuCodeApp/Assets/MikuCodeIcon.icns" \
@@ -50,5 +49,7 @@ cat > "$output_dir/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
+
+codesign --force --deep --sign - "$output_dir"
 
 echo "$output_dir"

@@ -81,7 +81,8 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
             return
         }
         panel.level = .floating
-        panel.orderFrontRegardless()
+        guard ordersFront else { return }
+        panel.makeKeyAndOrderFront(nil)
     }
 
     func returnIdleToDesktop() {

@@ -21,8 +21,8 @@ fills the display with a speech-bubble terminal and Miku on the right.
   permanent toolbars, text fields, buttons, status chips, or demo controls.
 - Command-W closes the active presentation and returns the same panel to the
   transparent idle overlay.
-- The shell starts on entry to the terminal state, stops and drains on exit,
-  and persists a bounded display snapshot.
+- The shell starts in `~/Desktop` when that directory exists, stops and drains
+  on exit, and persists a bounded display snapshot.
 
 The application does not launch another terminal application, post global
 keyboard events, or create a second window. The bundled companion art is
@@ -32,6 +32,9 @@ original application artwork.
 
 The Swift Package Manager executable targets macOS 14 or later and has no
 third-party runtime dependencies.
+
+The responsibility-oriented source layout and dependency rules are documented
+in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 - `MikuPanelCoordinator` retains the single panel and applies the presentation
   state machine.
@@ -46,6 +49,7 @@ third-party runtime dependencies.
 ## Build and test
 
 ```sh
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 swift build -Xswiftc -warnings-as-errors
 swift test -Xswiftc -warnings-as-errors
 ./scripts/build-app.sh
