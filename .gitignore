@@ -1,0 +1,22 @@
+# Swift Package Manager
+.build/
+.swiftpm/
+Package.resolved
+
+# Xcode
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xccheckout
+*.moved-aside
+
+# macOS
+.DS_Store
+
+# Local runtime and diagnostic artifacts
+*.log
+*.trace
+coverage.profdata
+coverage.json
+test-results/
+tmp/
