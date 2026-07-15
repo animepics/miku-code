@@ -61,12 +61,19 @@ enum TerminalKeyEncoder {
         }
     }
 
-    static func encodePaste(_ data: Data, bracketedPasteEnabled: Bool) -> Data {
+    static func encodePaste(_ data: Data, bracketedPasteEnabled: Bool) throws -> Data {
+        guard data.allSatisfy(isAllowedPasteByte) else {
+            throw TerminalSessionError.invalidPaste
+        }
         guard bracketedPasteEnabled, !data.isEmpty else { return data }
         var wrapped = Data([0x1B, 0x5B, 0x32, 0x30, 0x30, 0x7E])
         wrapped.append(data)
         wrapped.append(contentsOf: [0x1B, 0x5B, 0x32, 0x30, 0x31, 0x7E])
         return wrapped
+    }
+
+    private static func isAllowedPasteByte(_ byte: UInt8) -> Bool {
+        byte == 0x09 || byte == 0x0A || byte == 0x0D || !(0x00 ... 0x1F).contains(byte)
     }
 
     private static func encodeCharacters(

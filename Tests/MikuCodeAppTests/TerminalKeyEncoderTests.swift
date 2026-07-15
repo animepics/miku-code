@@ -64,11 +64,32 @@ final class TerminalKeyEncoderTests: XCTestCase {
         let paste = Data("one\ntwo".utf8)
 
         XCTAssertEqual(
-            TerminalKeyEncoder.encodePaste(paste, bracketedPasteEnabled: false),
+            try? TerminalKeyEncoder.encodePaste(paste, bracketedPasteEnabled: false),
             paste
         )
         XCTAssertEqual(
-            Array(TerminalKeyEncoder.encodePaste(paste, bracketedPasteEnabled: true)),
+            try? Array(TerminalKeyEncoder.encodePaste(paste, bracketedPasteEnabled: true)),
+            [0x1B, 0x5B, 0x32, 0x30, 0x30, 0x7E]
+                + Array(paste)
+                + [0x1B, 0x5B, 0x32, 0x30, 0x31, 0x7E]
+        )
+    }
+
+    func testRejectsPasteContainingEmbeddedBracketedPasteTerminator() {
+        let paste = Data("before\u{1B}[201~after".utf8)
+
+        XCTAssertThrowsError(
+            try TerminalKeyEncoder.encodePaste(paste, bracketedPasteEnabled: true)
+        ) { error in
+            XCTAssertEqual(error as? TerminalSessionError, .invalidPaste)
+        }
+    }
+
+    func testPreservesPermittedMultilineUnicodePasteFraming() throws {
+        let paste = Data("こんにちは 🎵\t\n世界\r".utf8)
+
+        XCTAssertEqual(
+            Array(try TerminalKeyEncoder.encodePaste(paste, bracketedPasteEnabled: true)),
             [0x1B, 0x5B, 0x32, 0x30, 0x30, 0x7E]
                 + Array(paste)
                 + [0x1B, 0x5B, 0x32, 0x30, 0x31, 0x7E]

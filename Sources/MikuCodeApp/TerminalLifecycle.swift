@@ -10,6 +10,7 @@ enum TerminalSessionError: Error, Equatable, Sendable {
     case alreadyRunning
     case notRunning
     case emptyInput
+    case invalidPaste
     case invalidSize
     case launchFailed(Int32)
     case systemCall(String, Int32)

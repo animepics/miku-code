@@ -101,12 +101,16 @@ final class TerminalSessionModel: ObservableObject {
 
     func sendPaste(_ data: Data) {
         guard !data.isEmpty else { return }
-        sendRawInput(
-            TerminalKeyEncoder.encodePaste(
+        do {
+            let encoded = try TerminalKeyEncoder.encodePaste(
                 data,
                 bracketedPasteEnabled: isBracketedPasteEnabled
             )
-        )
+            sendRawInput(encoded)
+        } catch {
+            statusText = "INPUT ERROR"
+            appendSystemMessage(error.localizedDescription)
+        }
     }
 
     func resize(columns: Int, rows: Int) {
@@ -271,6 +275,7 @@ extension TerminalSessionError: LocalizedError {
         case .alreadyRunning: "The terminal is already running."
         case .notRunning: "The terminal is not running."
         case .emptyInput: "Empty terminal input is invalid."
+        case .invalidPaste: "Terminal paste contains unsupported control characters."
         case .invalidSize: "Terminal dimensions must be positive."
         case let .launchFailed(code): "The shell could not launch (\(code))."
         case let .systemCall(name, code): "\(name) failed (errno \(code))."
