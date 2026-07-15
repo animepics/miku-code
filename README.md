@@ -39,7 +39,6 @@ The source is intentionally small and has no third-party runtime dependencies.
 ## Build, run, and test
 
 ```sh
-# Authenticate with GitHub first if this repository requires access.
 git clone https://github.com/animepics/miku-code.git
 cd miku-code
 swift build
@@ -105,7 +104,7 @@ MikuCode is designed for a compact, single-session workload. Incoming output is 
 
 ## Contributing
 
-Repository access may require GitHub authentication. Obtain access from the repository maintainers, then use an authenticated GitHub CLI session (`gh auth login`) or another authorized Git credential before cloning or opening issues and pull requests. Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a change. Community expectations are in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md); security reports belong in the private channel described by [SECURITY.md](SECURITY.md).
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a change. Community expectations are in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md); security reports belong in the private channel described by [SECURITY.md](SECURITY.md).
 
 ## License
 

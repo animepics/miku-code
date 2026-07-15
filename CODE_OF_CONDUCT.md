@@ -1,4 +1,4 @@
-# Contributor Covenant Code of Conduct
+# Code of Conduct
 
 ## Our pledge
 
@@ -20,9 +20,3 @@ Unacceptable behavior includes harassment, discrimination, sexualized language o
 ## Enforcement and reporting
 
 Project maintainers may remove, edit, or reject contributions that violate this Code of Conduct and may take fair corrective action. This Code applies within project spaces and whenever an individual is officially representing the project. Report unacceptable behavior privately to project maintainers through GitHub; do not create a public issue containing sensitive details. Reports will be handled as confidentially as practical.
-
-Maintainers should use the enforcement guidelines from [the Contributor Covenant](https://www.contributor-covenant.org/version/2/1/code_of_conduct.html).
-
-## Attribution
-
-Adapted from version 2.1 of the [Contributor Covenant](https://www.contributor-covenant.org/version/2/1/code_of_conduct.html).
