@@ -6,7 +6,7 @@ MikuCode is currently a development-stage project. Security fixes are made again
 
 ## Reporting a vulnerability
 
-Do not report security vulnerabilities in a public issue, discussion, or pull request. Use GitHub’s private vulnerability reporting or security advisory form for this repository when available. If that channel is unavailable, contact the repository maintainers through their GitHub profile with “MikuCode security report” in the subject; do not disclose exploit details publicly while waiting for a response.
+Do not report security vulnerabilities in a public issue, discussion, or pull request. Use the repository’s [private vulnerability reporting form](https://github.com/animepics/miku-code/security/advisories/new) to create a confidential report. If GitHub reports that private vulnerability reporting is unavailable, contact the repository maintainers through their GitHub profile with “MikuCode security report” in the subject; do not disclose exploit details publicly while waiting for a response.
 
 Include a concise impact description, affected commit/version/platform, reproducible steps or a minimal proof of concept, and any suggested mitigation. Remove credentials, personal data, and unrelated shell history. We will acknowledge valid reports, investigate them, and coordinate disclosure timing when practical; no response or disclosure timeline is guaranteed yet.
 

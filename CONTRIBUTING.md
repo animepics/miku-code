@@ -2,6 +2,8 @@
 
 Thanks for helping improve MikuCode. Contributions should make the macOS single-session terminal and companion UI clearer, more reliable, or more accessible while keeping its focused scope.
 
+Repository access may require authentication. Obtain access from the repository maintainers, then authenticate GitHub CLI with `gh auth login` or configure another authorized Git credential before cloning, filing issues, or opening pull requests. Do not assume that the repository or its issue tracker is anonymously accessible.
+
 ## Before opening an issue or pull request
 
 - Search existing issues and pull requests first.

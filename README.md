@@ -43,6 +43,7 @@ The source is intentionally small and has no third-party runtime dependencies.
 ## Build, run, and test
 
 ```sh
+# Authenticate with GitHub first if this repository requires access.
 git clone https://github.com/animepics/miku-code.git
 cd miku-code
 swift build
@@ -75,6 +76,8 @@ Open the preview with the default action button, then type a command and press R
 
 Command shortcuts are reserved for the app; ordinary printable input and supported control sequences are sent to the shell. This is a focused workflow, not a promise of complete terminal key-sequence coverage.
 
+Pasteboard content containing terminal control sequences is rejected for input safety and is not sent to the shell. The terminal protocol implementation is intentionally a subset: it handles UTF-8 text, ANSI SGR styling, basic erase and cursor movement, save/restore cursor, and bracketed-paste mode; unsupported escape and control sequences are ignored. Alternate-screen buffers, scroll regions, hyperlinks, mouse reporting, and full terminal compatibility remain outside the current protocol scope.
+
 ## Persistence behavior
 
 When the terminal stops or its shell exits, MikuCode saves the current terminal snapshot, shell path, dimensions, schema version, and timestamp as JSON at:
@@ -98,13 +101,15 @@ MikuCode is designed for a compact, single-session workload. Incoming output is 
 - macOS only; no Linux or Windows target.
 - One local shell session; no tabs, panes, SSH, or remote execution.
 - Terminal emulation and key encoding are incomplete compared with mature emulators.
+- Pasteboard input rejects terminal control sequences; the protocol subset does not yet cover alternate-screen buffers, scroll regions, hyperlinks, mouse reporting, or full terminal compatibility.
 - The companion is an asset-pending placeholder, not a licensed Miku character model.
+- Visual backlog: the companion asset and broader terminal visual polish remain pending; Metal rendering can fall back to AppKit, which remains the selectable and accessible representation.
 - Persistence stores a bounded display snapshot, not shell processes, environment state, or command history.
 - There is no signed/notarized release packaging yet; development is SwiftPM-oriented.
 
 ## Contributing
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a change. Community expectations are in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md); security reports belong in the private channel described by [SECURITY.md](SECURITY.md).
+Repository access may require GitHub authentication. Obtain access from the repository maintainers, then use an authenticated GitHub CLI session (`gh auth login`) or another authorized Git credential before cloning or opening issues and pull requests. Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a change. Community expectations are in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md); security reports belong in the private channel described by [SECURITY.md](SECURITY.md).
 
 ## License
 
