@@ -104,6 +104,7 @@ MikuCode is designed for a compact, single-session workload. Incoming output is 
 
 ## Contributing
 
+This private repository requires a GitHub-authorized account for cloning and contributing.
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a change. Community expectations are in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md); security reports belong in the private channel described by [SECURITY.md](SECURITY.md).
 
 ## License

@@ -2,6 +2,8 @@
 
 Thanks for helping improve MikuCode. Contributions should make the macOS single-session terminal and companion UI clearer, more reliable, or more accessible while keeping its focused scope.
 
+This private repository requires a GitHub-authorized account for cloning and contributing.
+
 ## Before opening an issue or pull request
 
 - Search existing issues and pull requests first.
