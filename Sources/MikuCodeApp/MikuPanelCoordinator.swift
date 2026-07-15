@@ -53,6 +53,8 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
     func completeOpening() {
         guard presentation.finishOpening() else { return }
         configurePanel(for: .terminal)
+        guard ordersFront else { return }
+        panel.makeKeyAndOrderFront(nil)
     }
 
     func requestClose() {

@@ -44,6 +44,7 @@ final class MikuApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+@MainActor
 struct MikuRootView: View {
     @ObservedObject var presentation: AppPresentationStore
     @ObservedObject var terminalSession: TerminalSessionModel
@@ -100,6 +101,7 @@ struct MikuRootView: View {
             TerminalPanel(
                 session: terminalSession,
                 focusRequestID: presentation.focusRequestID,
+                onClose: onClose,
                 rendererPolicy: terminalRendererPolicy
             )
             .frame(
@@ -110,10 +112,14 @@ struct MikuRootView: View {
                 x: metrics.terminalFrame.midX,
                 y: metrics.terminalFrame.midY
             )
-            MikuCompanion(scale: .active)
+            Button(action: onClose) {
+                MikuCompanion(scale: .active)
+            }
+            .buttonStyle(.plain)
                 .frame(width: metrics.mikuFrame.width, height: metrics.mikuFrame.height)
                 .position(x: metrics.mikuFrame.midX, y: metrics.mikuFrame.midY)
-                .accessibilityHidden(true)
+                .accessibilityLabel("Close terminal")
+                .accessibilityHint("Return MikuCode to the desktop")
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("MikuCode terminal")

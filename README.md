@@ -8,9 +8,12 @@ fills the display with a speech-bubble terminal and Miku on the right.
 ## Behavior
 
 - The PTY output view is selectable and receives keyboard input directly.
-- Hovering Miku shifts her attention toward the user and reveals the only idle
-  control: a small terminal speech bubble. Selecting that bubble opens the
-  full terminal in the same panel.
+- Miku walks slowly across her idle area. Hovering shifts her attention toward
+  the user and reveals a small terminal speech bubble; selecting either Miku
+  or that bubble opens the full terminal in the same panel.
+- The expanded terminal uses the default MikuCode theme with a compact
+  `miku-code` header and close button. Selecting the expanded Miku or the
+  close button returns to idle.
 - Printable keys, control sequences, paste, resize, paging, find, clear, and
   interrupt use terminal keyboard or native text-view actions; there are no
   permanent toolbars, text fields, buttons, status chips, or demo controls.

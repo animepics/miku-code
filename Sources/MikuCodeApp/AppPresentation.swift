@@ -145,7 +145,7 @@ enum PresentationLayout {
         let width = max(1, size.width)
         let height = max(1, size.height)
         let activeInset = min(32, max(16, width * 0.03))
-        let terminalSize = CGSize(width: width * 0.74, height: height * 0.84)
+        let terminalSize = CGSize(width: width * 0.77, height: height * 0.84)
         let terminalFrame = CGRect(
             x: activeInset,
             y: (height - terminalSize.height) / 2,
@@ -161,7 +161,7 @@ enum PresentationLayout {
             width: max(1, mikuMaxX - mikuMinX),
             height: mikuHeight
         )
-        let idleSize = CGSize(width: 200, height: 340)
+        let idleSize = CGSize(width: 220, height: 360)
         let idleEntryFrame = CGRect(
             x: width - MikuVisualTokens.space6 - idleSize.width,
             y: height - MikuVisualTokens.space6 - idleSize.height,
@@ -187,13 +187,18 @@ enum MikuVisualTokens {
     static let openingDuration = 0.24
     static let closingDuration = 0.18
     static let idleFloatDuration = 1.8
+    static let idleWalkDuration = 4.6
+    static let idleTurnDuration = 0.38
     static let pressDuration = 0.12
 
-    static let activeVeil = Color.black.opacity(0.18)
-    static let bubbleTop = Color(red: 0.035, green: 0.070, blue: 0.105).opacity(0.94)
-    static let bubbleBottom = Color(red: 0.010, green: 0.022, blue: 0.034).opacity(0.97)
-    static let bubbleRim = Color.white.opacity(0.14)
-    static let terminalText = Color.white.opacity(0.84)
+    static let activeVeil = Color.black.opacity(0.22)
+    static let bubbleTop = Color(red: 0.060, green: 0.067, blue: 0.075).opacity(0.98)
+    static let bubbleBottom = Color(red: 0.025, green: 0.030, blue: 0.035).opacity(0.99)
+    static let bubbleRim = Color.white.opacity(0.11)
+    static let terminalText = Color.white.opacity(0.88)
+    static let agentMeta = Color.white.opacity(0.46)
+    static let agentHeader = Color.white.opacity(0.035)
+    static let agentControl = Color.white.opacity(0.075)
     static let mikuTeal = Color(red: 0.224, green: 0.851, blue: 0.812)
     static let mikuTealDeep = Color(red: 0.067, green: 0.498, blue: 0.514)
     static let mikuNeutral = Color.white.opacity(0.82)

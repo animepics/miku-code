@@ -105,11 +105,12 @@ final class PresentationLayoutTests: XCTestCase {
             let terminalWidthRatio = metrics.terminalFrame.width / size.width
             let terminalHeightRatio = metrics.terminalFrame.height / size.height
 
-            XCTAssertGreaterThanOrEqual(terminalWidthRatio, 0.70)
+            XCTAssertGreaterThanOrEqual(terminalWidthRatio, 0.76)
             XCTAssertLessThanOrEqual(terminalWidthRatio, 0.78)
             XCTAssertGreaterThanOrEqual(terminalHeightRatio, 0.80)
             XCTAssertLessThanOrEqual(terminalHeightRatio, 0.88)
             XCTAssertGreaterThan(metrics.mikuFrame.midX, size.width * 0.84)
+            XCTAssertLessThan(metrics.mikuFrame.width / size.width, 0.25)
             XCTAssertEqual(metrics.mikuFrame.maxX, size.width - 16, accuracy: 0.5)
             XCTAssertGreaterThanOrEqual(
                 metrics.mikuFrame.height,
@@ -122,10 +123,10 @@ final class PresentationLayoutTests: XCTestCase {
         let size = CGSize(width: 1_440, height: 900)
         let frame = PresentationLayout.metrics(in: size).idleEntryFrame
 
-        XCTAssertEqual(frame.size, CGSize(width: 200, height: 340))
+        XCTAssertEqual(frame.size, CGSize(width: 220, height: 360))
         XCTAssertEqual(frame.maxX, size.width - 24)
         XCTAssertEqual(frame.maxY, size.height - 24)
-        XCTAssertLessThan(frame.width * frame.height, size.width * size.height * 0.06)
+        XCTAssertLessThan(frame.width * frame.height, size.width * size.height * 0.07)
     }
 }
 

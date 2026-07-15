@@ -3,6 +3,7 @@ import SwiftUI
 struct TerminalPanel: View {
     @ObservedObject var session: TerminalSessionModel
     let focusRequestID: Int
+    let onClose: () -> Void
     let rendererPolicy: TerminalRendererPolicy
 
     @State private var pageIndex = 0
@@ -12,10 +13,12 @@ struct TerminalPanel: View {
     init(
         session: TerminalSessionModel,
         focusRequestID: Int,
+        onClose: @escaping () -> Void,
         rendererPolicy: TerminalRendererPolicy = .automatic
     ) {
         self.session = session
         self.focusRequestID = focusRequestID
+        self.onClose = onClose
         self.rendererPolicy = rendererPolicy
     }
 
@@ -28,21 +31,24 @@ struct TerminalPanel: View {
     }
 
     var body: some View {
-        SelectableTerminalOutput(
-            page: page,
-            focusRequestID: focusRequestID,
-            rendererPolicy: rendererPolicy,
-            onPageUp: { movePage(by: -1) },
-            onPageDown: { movePage(by: 1) },
-            onInterrupt: { session.interrupt() },
-            onClear: { clear() },
-            onRawInput: { session.sendRawInput($0) },
-            onPaste: { session.sendPaste($0) },
-            onResize: resizeTerminal
-        )
-        .padding(.leading, MikuVisualTokens.space6)
-        .padding(.trailing, MikuVisualTokens.space8 + MikuVisualTokens.space4)
-        .padding(.vertical, MikuVisualTokens.space6)
+        VStack(spacing: 0) {
+            TerminalHeader(isRunning: session.isRunning, onClose: onClose)
+            SelectableTerminalOutput(
+                page: page,
+                focusRequestID: focusRequestID,
+                rendererPolicy: rendererPolicy,
+                onPageUp: { movePage(by: -1) },
+                onPageDown: { movePage(by: 1) },
+                onInterrupt: { session.interrupt() },
+                onClear: { clear() },
+                onRawInput: { session.sendRawInput($0) },
+                onPaste: { session.sendPaste($0) },
+                onResize: resizeTerminal
+            )
+            .padding(.leading, MikuVisualTokens.space6)
+            .padding(.trailing, MikuVisualTokens.space8 + MikuVisualTokens.space4)
+            .padding(.bottom, MikuVisualTokens.space6)
+        }
         .background {
             SpeechBubbleShape()
                 .fill(
@@ -103,6 +109,51 @@ struct TerminalPanel: View {
 
     private func lastPageIndex(lineCount: Int, size: Int? = nil) -> Int {
         max(0, Int(ceil(Double(lineCount) / Double(size ?? pageSize))) - 1)
+    }
+}
+
+private struct TerminalHeader: View {
+    let isRunning: Bool
+    let onClose: () -> Void
+
+    var body: some View {
+        HStack(spacing: MikuVisualTokens.space2) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("miku-code")
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundStyle(MikuVisualTokens.terminalText)
+                Text("agent terminal")
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(MikuVisualTokens.agentMeta)
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: MikuVisualTokens.space1) {
+                Circle()
+                    .fill(isRunning ? MikuVisualTokens.mikuTeal : MikuVisualTokens.agentMeta)
+                    .frame(width: 6, height: 6)
+                Text(isRunning ? "LIVE" : "READY")
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(MikuVisualTokens.agentMeta)
+            }
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(MikuVisualTokens.terminalText)
+            .background(Circle().fill(MikuVisualTokens.agentControl))
+            .accessibilityLabel("Close terminal")
+        }
+        .padding(.leading, MikuVisualTokens.space6)
+        .padding(.trailing, MikuVisualTokens.space8 + MikuVisualTokens.space4)
+        .frame(height: 46)
+        .background(MikuVisualTokens.agentHeader)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(MikuVisualTokens.bubbleRim)
+                .frame(height: 1)
+        }
     }
 }
 

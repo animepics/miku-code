@@ -48,6 +48,11 @@ final class TerminalOutputTextView: NSTextView {
         setSelectedRange(NSRange(location: safeLocation, length: safeLength))
     }
 
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        super.mouseDown(with: event)
+    }
+
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 116 {
             onPageUp?()

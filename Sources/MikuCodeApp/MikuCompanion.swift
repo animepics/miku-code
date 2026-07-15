@@ -1,6 +1,8 @@
 import AppKit
+import Combine
 import SwiftUI
 
+@MainActor
 struct MikuEntryButton: View {
     @State private var isHovering = false
     let action: () -> Void
@@ -51,6 +53,7 @@ struct MikuEntryButton: View {
     }
 }
 
+@MainActor
 struct MikuCompanion: View {
     enum Scale {
         case idle
@@ -69,22 +72,45 @@ struct MikuCompanion: View {
     }
 
     var body: some View {
-        Image(nsImage: currentArtwork)
-            .resizable()
-            .interpolation(.high)
-            .scaledToFit()
-            .scaleEffect(looksAtUser ? 1.035 : 1)
-            .saturation(looksAtUser ? 1.08 : 0.98)
-            .brightness(looksAtUser ? 0.025 : 0)
-            .offset(x: walkingOffset, y: floatingOffset)
-            .shadow(
-                color: MikuVisualTokens.mikuTeal.opacity(scale == .idle ? 0.14 : 0.10),
-                radius: scale == .idle ? 12 : 18
-            )
-            .animation(.easeInOut(duration: 0.22), value: looksAtUser)
-            .animation(.easeInOut(duration: 0.22), value: isWalkingRight)
-            .onAppear { updateMotion() }
-            .onChange(of: reduceMotion) { _, _ in updateMotion() }
+        ZStack(alignment: .bottom) {
+            if scale == .idle {
+                Ellipse()
+                    .fill(MikuVisualTokens.mikuTeal.opacity(0.20))
+                    .frame(width: 108, height: 14)
+                    .blur(radius: 7)
+                    .offset(y: -14)
+                    .accessibilityHidden(true)
+            }
+            Image(nsImage: currentArtwork)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .scaleEffect(scale == .idle ? 1.06 : 1)
+                .scaleEffect(looksAtUser ? 1.035 : 1)
+                .saturation(looksAtUser ? 1.08 : 0.98)
+                .brightness(looksAtUser ? 0.025 : 0)
+                .offset(x: walkingOffset, y: floatingOffset)
+                .shadow(
+                    color: MikuVisualTokens.mikuTeal.opacity(scale == .idle ? 0.14 : 0.10),
+                    radius: scale == .idle ? 12 : 18
+                )
+                .animation(.easeInOut(duration: 0.22), value: looksAtUser)
+                .animation(.easeInOut(duration: 0.22), value: isWalkingRight)
+                .onAppear { updateMotion() }
+                .onChange(of: reduceMotion) { _, _ in updateMotion() }
+                .onReceive(
+                    Timer.publish(
+                        every: MikuVisualTokens.idleWalkDuration,
+                        on: .main,
+                        in: .common
+                    ).autoconnect()
+                ) { _ in
+                    guard scale == .idle, !looksAtUser, !reduceMotion else { return }
+                    withAnimation(.easeInOut(duration: MikuVisualTokens.idleTurnDuration)) {
+                        isWalkingRight.toggle()
+                    }
+                }
+        }
     }
 
     private var currentArtwork: NSImage {
@@ -96,7 +122,7 @@ struct MikuCompanion: View {
 
     private var walkingOffset: CGFloat {
         guard scale == .idle, !looksAtUser, !reduceMotion else { return 0 }
-        return isWalkingRight ? 16 : -16
+        return isWalkingRight ? 30 : -30
     }
 
     private var floatingOffset: CGFloat {
@@ -111,8 +137,7 @@ struct MikuCompanion: View {
             return
         }
         withAnimation(
-            .easeInOut(duration: 4.8)
-                .repeatForever(autoreverses: true)
+            .easeInOut(duration: MikuVisualTokens.idleTurnDuration)
         ) {
             isWalkingRight = true
         }
@@ -125,6 +150,7 @@ struct MikuCompanion: View {
     }
 }
 
+@MainActor
 enum MikuArtwork {
     static let appIcon = image(named: "MikuCodeIcon")
     static let walkLeft = image(named: "MikuWalkLeft")
