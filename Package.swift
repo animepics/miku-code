@@ -11,7 +11,10 @@ let package = Package(
         .executable(name: "MikuCodeApp", targets: ["MikuCodeApp"])
     ],
     targets: [
-        .executableTarget(name: "MikuCodeApp"),
+        .executableTarget(
+            name: "MikuCodeApp",
+            resources: [.process("Assets")]
+        ),
         .testTarget(
             name: "MikuCodeAppTests",
             dependencies: ["MikuCodeApp"]

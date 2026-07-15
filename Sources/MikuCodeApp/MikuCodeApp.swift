@@ -20,13 +20,12 @@ final class MikuApplicationDelegate: NSObject, NSApplicationDelegate {
     private var coordinator: MikuPanelCoordinator?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let frame = NSScreen.main?.frame ?? CGRect(x: 0, y: 0, width: 1_280, height: 800)
+        let frame = currentDisplayFrame()
         coordinator = MikuPanelCoordinator(screenFrame: frame)
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
-        guard let frame = coordinator?.panel.screen?.frame ?? NSScreen.main?.frame else { return }
-        coordinator?.updateDisplayFrame(frame)
+        coordinator?.updateDisplayFrame(currentDisplayFrame())
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -35,6 +34,14 @@ final class MikuApplicationDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         coordinator?.shutdown()
+    }
+
+    private func currentDisplayFrame() -> CGRect {
+        let screens = NSScreen.screens
+        return DisplayFrameSelector.frame(
+            containing: NSEvent.mouseLocation,
+            in: screens.map(\.frame)
+        ) ?? NSScreen.main?.frame ?? CGRect(x: 0, y: 0, width: 1_280, height: 800)
     }
 }
 
@@ -141,43 +148,44 @@ struct MikuRootView: View {
 }
 
 private struct MikuEntryButton: View {
-    @FocusState private var isFocused: Bool
+    @State private var isHovering = false
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            MikuCompanion(scale: .idle)
-                .padding(MikuVisualTokens.space2)
-                .contentShape(Rectangle())
+        VStack(spacing: MikuVisualTokens.space2) {
+            if isHovering {
+                Button(action: action) {
+                    HStack(spacing: MikuVisualTokens.space1) {
+                        Image(systemName: "terminal.fill")
+                        Text("Terminal")
+                    }
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(MikuVisualTokens.terminalText)
+                    .padding(.horizontal, MikuVisualTokens.space3)
+                    .frame(height: 34)
+                    .background(MiniTerminalBubbleShape().fill(MikuVisualTokens.bubbleTop))
+                    .overlay {
+                        MiniTerminalBubbleShape().stroke(MikuVisualTokens.bubbleRim, lineWidth: 1)
+                    }
+                }
+                .buttonStyle(.plain)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .accessibilityLabel("Open terminal")
+            }
+            MikuCompanion(scale: .idle, looksAtUser: isHovering)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .buttonStyle(MikuEntryButtonStyle())
-        .focused($isFocused)
-        .overlay {
-            RoundedRectangle(cornerRadius: MikuVisualTokens.space6)
-                .stroke(
-                    isFocused ? MikuVisualTokens.focusRing : Color.clear,
-                    lineWidth: 2
-                )
-                .padding(MikuVisualTokens.space1)
+        .padding(MikuVisualTokens.space2)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: MikuVisualTokens.pressDuration)) {
+                isHovering = hovering
+            }
         }
-        .accessibilityLabel("Miku, open MikuCode")
-        .accessibilityHint("Opens the terminal in this panel")
-    }
-}
-
-private struct MikuEntryButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .opacity(configuration.isPressed ? 0.82 : 1)
-            .animation(
-                reduceMotion
-                    ? nil
-                    : .easeOut(duration: MikuVisualTokens.pressDuration),
-                value: configuration.isPressed
-            )
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Miku companion")
+        .accessibilityHint("Hover to reveal the terminal control")
     }
 }
 
@@ -190,10 +198,29 @@ struct MikuCompanion: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isFloating = false
     let scale: Scale
+    let looksAtUser: Bool
+
+    init(scale: Scale, looksAtUser: Bool = false) {
+        self.scale = scale
+        self.looksAtUser = looksAtUser
+    }
 
     var body: some View {
         GeometryReader { geometry in
-            character(in: geometry.size)
+            Image(nsImage: MikuArtwork.image)
+                .resizable()
+                .scaledToFit()
+                .clipShape(Circle())
+                .overlay {
+                    Circle()
+                        .stroke(
+                            MikuVisualTokens.mikuTeal.opacity(looksAtUser ? 0.92 : 0.36),
+                            lineWidth: looksAtUser ? 2 : 1
+                        )
+                }
+                .scaleEffect(looksAtUser ? 1.06 : 1)
+                .saturation(looksAtUser ? 1.2 : 0.86)
+                .brightness(looksAtUser ? 0.04 : 0)
                 .offset(y: floatingOffset)
                 .shadow(
                     color: MikuVisualTokens.mikuTeal.opacity(scale == .idle ? 0.28 : 0.18),
@@ -255,12 +282,15 @@ struct MikuCompanion: View {
                         .offset(y: -headSize * 0.08)
                 }
                 .overlay {
-                    HStack(spacing: headSize * 0.18) {
-                        Capsule().fill(MikuVisualTokens.mikuTealDeep)
-                        Capsule().fill(MikuVisualTokens.mikuTealDeep)
+                    HStack(spacing: headSize * (looksAtUser ? 0.14 : 0.18)) {
+                        Circle().fill(MikuVisualTokens.mikuTealDeep)
+                        Circle().fill(MikuVisualTokens.mikuTealDeep)
                     }
-                    .frame(width: headSize * 0.36, height: headSize * 0.055)
-                    .offset(y: headSize * 0.08)
+                    .frame(
+                        width: headSize * (looksAtUser ? 0.42 : 0.36),
+                        height: headSize * (looksAtUser ? 0.10 : 0.055)
+                    )
+                    .offset(y: headSize * (looksAtUser ? 0.02 : 0.08))
                 }
                 .position(x: width * 0.52, y: height * 0.30)
             HStack(spacing: headSize * 0.78) {
@@ -302,5 +332,28 @@ struct MikuCompanion: View {
         ) {
             isFloating = true
         }
+    }
+}
+
+private enum MikuArtwork {
+    static let image: NSImage = {
+        guard let url = Bundle.module.url(forResource: "MikuCodeIcon", withExtension: "png"),
+              let image = NSImage(contentsOf: url)
+        else {
+            return NSImage(size: NSSize(width: 1, height: 1))
+        }
+        return image
+    }()
+}
+
+private struct MiniTerminalBubbleShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let radius: CGFloat = 14
+        var path = Path(roundedRect: rect, cornerRadius: radius)
+        path.move(to: CGPoint(x: rect.midX - 7, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY + 7))
+        path.addLine(to: CGPoint(x: rect.midX + 7, y: rect.maxY))
+        path.closeSubpath()
+        return path
     }
 }

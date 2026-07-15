@@ -2,12 +2,15 @@
 
 MikuCode is a macOS menu-bar-style companion that becomes a focused local PTY
 terminal in place. One transparent, persistent `NSPanel` owns both states:
-the idle panel exposes only the lower-right Miku entry, and the active panel
+the idle panel shows Miku on the display under the pointer, and the active panel
 fills the display with a speech-bubble terminal and Miku on the right.
 
 ## Behavior
 
 - The PTY output view is selectable and receives keyboard input directly.
+- Hovering Miku shifts her attention toward the user and reveals the only idle
+  control: a small terminal speech bubble. Selecting that bubble opens the
+  full terminal in the same panel.
 - Printable keys, control sequences, paste, resize, paging, find, clear, and
   interrupt use terminal keyboard or native text-view actions; there are no
   permanent toolbars, text fields, buttons, status chips, or demo controls.
@@ -17,8 +20,8 @@ fills the display with a speech-bubble terminal and Miku on the right.
   and persists a bounded display snapshot.
 
 The application does not launch another terminal application, post global
-keyboard events, or create a second window. The companion is a local geometric
-placeholder because no character asset is bundled.
+keyboard events, or create a second window. The bundled companion art is
+original application artwork.
 
 ## Architecture
 

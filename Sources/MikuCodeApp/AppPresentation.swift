@@ -134,6 +134,12 @@ struct PresentationLayoutMetrics: Equatable {
     let mikuFrame: CGRect
 }
 
+enum DisplayFrameSelector {
+    static func frame(containing point: CGPoint, in frames: [CGRect]) -> CGRect? {
+        frames.first(where: { $0.contains(point) })
+    }
+}
+
 enum PresentationLayout {
     static func metrics(in size: CGSize) -> PresentationLayoutMetrics {
         let width = max(1, size.width)
@@ -155,7 +161,7 @@ enum PresentationLayout {
             width: max(1, mikuMaxX - mikuMinX),
             height: mikuHeight
         )
-        let idleSize = CGSize(width: 160, height: 224)
+        let idleSize = CGSize(width: 160, height: 280)
         let idleEntryFrame = CGRect(
             x: width - MikuVisualTokens.space6 - idleSize.width,
             y: height - MikuVisualTokens.space6 - idleSize.height,
@@ -173,6 +179,7 @@ enum PresentationLayout {
 enum MikuVisualTokens {
     static let space1: CGFloat = 4
     static let space2: CGFloat = 8
+    static let space3: CGFloat = 12
     static let space4: CGFloat = 16
     static let space6: CGFloat = 24
     static let space8: CGFloat = 32

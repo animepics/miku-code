@@ -79,6 +79,20 @@ final class PresentationStoreTests: XCTestCase {
 }
 
 final class PresentationLayoutTests: XCTestCase {
+    func testSelectsTheDisplayContainingThePointerInsteadOfArbitraryMainDisplay() {
+        let builtIn = CGRect(x: 0, y: 0, width: 1_728, height: 1_117)
+        let external = CGRect(x: 1_728, y: -152, width: 1_920, height: 1_080)
+
+        XCTAssertEqual(
+            DisplayFrameSelector.frame(containing: CGPoint(x: 640, y: 540), in: [builtIn, external]),
+            builtIn
+        )
+        XCTAssertEqual(
+            DisplayFrameSelector.frame(containing: CGPoint(x: 2_400, y: 400), in: [builtIn, external]),
+            external
+        )
+    }
+
     func testAdaptiveMetricsKeepTerminalLargeAndMikuFarRight() {
         let displaySizes = [
             CGSize(width: 1_024, height: 768),
@@ -108,7 +122,7 @@ final class PresentationLayoutTests: XCTestCase {
         let size = CGSize(width: 1_440, height: 900)
         let frame = PresentationLayout.metrics(in: size).idleEntryFrame
 
-        XCTAssertEqual(frame.size, CGSize(width: 160, height: 224))
+        XCTAssertEqual(frame.size, CGSize(width: 160, height: 280))
         XCTAssertEqual(frame.maxX, size.width - 24)
         XCTAssertEqual(frame.maxY, size.height - 24)
         XCTAssertLessThan(frame.width * frame.height, size.width * size.height * 0.04)
