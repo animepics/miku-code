@@ -4,6 +4,7 @@ import SwiftUI
 struct TerminalPanel: View {
     @ObservedObject var session: TerminalSessionModel
     let focusRequestID: Int
+    let onFocus: () -> Void
     let onClose: () -> Void
     let onResize: (TerminalBubbleResizeEdge, CGSize) -> Void
     let onResizeEnded: () -> Void
@@ -16,6 +17,7 @@ struct TerminalPanel: View {
     init(
         session: TerminalSessionModel,
         focusRequestID: Int,
+        onFocus: @escaping () -> Void,
         onClose: @escaping () -> Void,
         onResize: @escaping (TerminalBubbleResizeEdge, CGSize) -> Void,
         onResizeEnded: @escaping () -> Void,
@@ -23,6 +25,7 @@ struct TerminalPanel: View {
     ) {
         self.session = session
         self.focusRequestID = focusRequestID
+        self.onFocus = onFocus
         self.onClose = onClose
         self.onResize = onResize
         self.onResizeEnded = onResizeEnded
@@ -42,6 +45,7 @@ struct TerminalPanel: View {
             TerminalHeader(isRunning: session.isRunning, onClose: onClose)
             SelectableTerminalOutput(
                 page: page,
+                cursor: visibleCursor,
                 focusRequestID: focusRequestID,
                 rendererPolicy: rendererPolicy,
                 onPageUp: { movePage(by: -1) },
@@ -53,7 +57,7 @@ struct TerminalPanel: View {
                 onResize: resizeTerminal
             )
             .padding(.leading, MikuVisualTokens.space6)
-            .padding(.trailing, MikuVisualTokens.space8 + MikuVisualTokens.space4)
+            .padding(.trailing, MikuVisualTokens.space8)
             .padding(.bottom, MikuVisualTokens.space6)
         }
         .background {
@@ -89,6 +93,18 @@ struct TerminalPanel: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Local shell terminal")
         .accessibilityHint("Direct keyboard input. Output is selectable.")
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onFocus)
+    }
+
+    private var visibleCursor: TerminalCursor? {
+        guard followsLatestPage else { return nil }
+        let cursor = session.cursorPosition
+        guard page.sourceRange.contains(cursor.line) else { return nil }
+        return TerminalCursor(
+            line: cursor.line - page.sourceRange.lowerBound,
+            column: cursor.column
+        )
     }
 
     private func clear() {

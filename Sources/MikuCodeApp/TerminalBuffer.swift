@@ -26,6 +26,10 @@ struct TerminalBuffer: Sendable {
         completedCellCount + currentLine.cells.count
     }
 
+    var cursorPosition: TerminalCursor {
+        TerminalCursor(line: completedLines.count, column: cursor)
+    }
+
     mutating func restore(snapshot: TerminalSnapshot) {
         reset()
         let lines = snapshot.lines.isEmpty ? [TerminalLine()] : snapshot.lines

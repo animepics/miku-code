@@ -74,7 +74,7 @@ enum TerminalAttributedText {
         }
         var attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedSystemFont(
-                ofSize: 12,
+                ofSize: MikuVisualTokens.terminalFontSize,
                 weight: style.isBold ? .bold : .regular
             ),
             .foregroundColor: foreground

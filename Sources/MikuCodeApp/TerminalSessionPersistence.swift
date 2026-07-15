@@ -29,6 +29,10 @@ struct TerminalSessionPersistence: Sendable {
 
     private let url: URL?
 
+    private var welcomeMarkerURL: URL? {
+        url?.deletingLastPathComponent().appendingPathComponent("welcome-shown")
+    }
+
     init() {
         let base = FileManager.default.urls(
             for: .applicationSupportDirectory,
@@ -91,6 +95,20 @@ struct TerminalSessionPersistence: Sendable {
     func clear() throws {
         guard let url else { return }
         try removeIfPresent(at: url)
+    }
+
+    func hasShownWelcome() -> Bool {
+        guard let welcomeMarkerURL else { return false }
+        return FileManager.default.fileExists(atPath: welcomeMarkerURL.path)
+    }
+
+    func markWelcomeShown() throws {
+        guard let welcomeMarkerURL else { return }
+        try FileManager.default.createDirectory(
+            at: welcomeMarkerURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data("1".utf8).write(to: welcomeMarkerURL, options: .atomic)
     }
 
     private func removeIfPresent(at url: URL) throws {

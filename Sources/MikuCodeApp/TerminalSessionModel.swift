@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor
 final class TerminalSessionModel: ObservableObject {
     @Published private(set) var snapshot = TerminalSnapshot(lines: [TerminalLine()])
+    @Published private(set) var cursorPosition = TerminalCursor.zero
     @Published private(set) var statusText = "STOPPED"
     @Published private(set) var isRunning = false
     @Published private(set) var isBracketedPasteEnabled = false
@@ -36,6 +37,10 @@ final class TerminalSessionModel: ObservableObject {
                 lastSize = (state.columns, state.rows)
             } else {
                 buffer.reset()
+                if !persistence.hasShownWelcome() {
+                    buffer.ingest(TerminalWelcomeBanner.text)
+                    try? persistence.markWelcomeShown()
+                }
                 lastSize = (80, 24)
             }
             isBracketedPasteEnabled = buffer.isBracketedPasteEnabled
@@ -187,6 +192,7 @@ final class TerminalSessionModel: ObservableObject {
 
     private func publishSnapshot() {
         snapshot = buffer.snapshot
+        cursorPosition = buffer.cursorPosition
     }
 
     private func saveSession() {

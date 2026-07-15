@@ -109,6 +109,10 @@ final class AppPresentationStore: ObservableObject {
         apply(.finishClosing)
     }
 
+    func requestTerminalFocus() {
+        focusRequestID &+= 1
+    }
+
     private func apply(_ event: PresentationEvent) -> Bool {
         let transition = machine.send(event)
         guard !transition.isNoOp else { return false }
@@ -276,12 +280,18 @@ enum MikuVisualTokens {
     static let idleFloatDuration = 1.8
     static let pressDuration = 0.12
     static let terminalResizeHitSize: CGFloat = 12
+    static let terminalFontSize: CGFloat = 13
+    static let terminalPaddingX: CGFloat = 16
+    static let terminalPaddingY: CGFloat = 12
+    static let terminalCellLineHeight: CGFloat = 16
 
     static let activeVeil = Color.black.opacity(0.22)
     static let bubbleTop = Color(red: 0.060, green: 0.067, blue: 0.075).opacity(0.98)
     static let bubbleBottom = Color(red: 0.025, green: 0.030, blue: 0.035).opacity(0.99)
     static let bubbleRim = Color.white.opacity(0.11)
     static let terminalText = Color.white.opacity(0.88)
+    static let terminalBackground = Color(red: 0.035, green: 0.047, blue: 0.060)
+    static let terminalCursor = Color(red: 0.49, green: 0.89, blue: 0.92)
     static let agentMeta = Color.white.opacity(0.46)
     static let agentHeader = Color.white.opacity(0.035)
     static let agentControl = Color.white.opacity(0.075)

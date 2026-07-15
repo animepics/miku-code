@@ -2,6 +2,14 @@ import XCTest
 @testable import MikuCodeApp
 
 final class TerminalBufferTests: XCTestCase {
+    func testTracksCursorPositionAfterInputAndNewline() {
+        var buffer = TerminalBuffer()
+
+        buffer.ingest("miku\n>")
+
+        XCTAssertEqual(buffer.cursorPosition, TerminalCursor(line: 1, column: 1))
+    }
+
     func testReportsASCIICombiningEmojiAndCJKDisplayWidths() {
         XCTAssertEqual(TerminalColumnWidth.width(of: "A"), 1)
         XCTAssertEqual(TerminalColumnWidth.width(of: "\u{0301}"), 0)

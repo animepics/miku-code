@@ -17,12 +17,20 @@ final class TerminalOutputTextView: NSTextView {
         isSelectable = true
         isRichText = true
         drawsBackground = false
-        textContainerInset = NSSize(width: 8, height: 7)
+        textContainerInset = NSSize(
+            width: MikuVisualTokens.terminalPaddingX,
+            height: MikuVisualTokens.terminalPaddingY
+        )
         textContainer?.lineFragmentPadding = 0
         textContainer?.widthTracksTextView = true
         isVerticallyResizable = true
         isHorizontallyResizable = false
-        insertionPointColor = .clear
+        insertionPointColor = NSColor(
+            red: 0.49,
+            green: 0.89,
+            blue: 0.92,
+            alpha: 0.95
+        )
         usesFindPanel = false
         usesFindBar = true
         selectedTextAttributes = [
@@ -49,7 +57,8 @@ final class TerminalOutputTextView: NSTextView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        window?.makeFirstResponder(self)
+        window?.makeKeyAndOrderFront(nil)
+        _ = window?.makeFirstResponder(self)
         super.mouseDown(with: event)
     }
 
