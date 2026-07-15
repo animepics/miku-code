@@ -4,6 +4,75 @@ import XCTest
 @testable import MikuCodeApp
 
 final class PTYProcessTests: XCTestCase {
+    func testOutboundBufferPreservesLargeFramedPasteAcrossPartialWriteAndWouldBlock() throws {
+        let payload = Data(repeating: 0x41, count: 256 * 1024)
+        var framedPaste = Data([0x1B, 0x5B, 0x32, 0x30, 0x30, 0x7E])
+        framedPaste.append(payload)
+        framedPaste.append(contentsOf: [0x1B, 0x5B, 0x32, 0x30, 0x31, 0x7E])
+        var buffer = PTYOutboundBuffer(capacity: framedPaste.count)
+        try buffer.enqueue(framedPaste)
+        var transmitted = Data()
+        var writeCount = 0
+
+        let firstDrain = try buffer.drain { data in
+            writeCount += 1
+            if writeCount == 1 {
+                transmitted.append(data.prefix(17))
+                return .written(17)
+            }
+            return .wouldBlock
+        }
+        XCTAssertEqual(firstDrain, .wouldBlock)
+        XCTAssertEqual(buffer.byteCount, framedPaste.count - 17)
+
+        let secondDrain = try buffer.drain { data in
+            transmitted.append(data)
+            return .written(data.count)
+        }
+        XCTAssertEqual(secondDrain, .written(0))
+        XCTAssertEqual(transmitted, framedPaste)
+        XCTAssertEqual(buffer.byteCount, 0)
+    }
+
+    func testOutboundBufferRejectsOverCapacityBeforeAnyTransmission() throws {
+        var buffer = PTYOutboundBuffer(capacity: 4)
+        try buffer.enqueue(Data("abcd".utf8))
+
+        XCTAssertThrowsError(try buffer.enqueue(Data("e".utf8))) { error in
+            XCTAssertEqual(error as? TerminalSessionError, .inputQueueFull)
+        }
+        XCTAssertEqual(buffer.byteCount, 4)
+    }
+
+    func testLargeFramedPasteArrivesInOrderThroughPTYBackpressure() throws {
+        let payload = Data(repeating: 0x41, count: 64 * 1024)
+        var framedPaste = Data([0x1B, 0x5B, 0x32, 0x30, 0x30, 0x7E])
+        framedPaste.append(payload)
+        framedPaste.append(contentsOf: [0x1B, 0x5B, 0x32, 0x30, 0x31, 0x7E])
+        let ready = expectation(description: "PTY reader ready")
+        let received = expectation(description: "complete framed paste")
+        let exited = expectation(description: "PTY exit")
+        let readyCapture = PTYCapture(token: "__MIKU_READER_READY__", expectation: ready)
+        let capture = DataPTYCapture(expected: framedPaste, expectation: received)
+        let process = try PTYProcess.launch(
+            shell: "/bin/zsh",
+            onOutput: { data in
+                readyCapture.append(data)
+                capture.append(data)
+            },
+            onExit: { _ in exited.fulfill() }
+        )
+        let command = "stty -echo -icanon min 1 time 0; "
+            + "printf '__MIKU_READER_READY__\\n'; "
+            + "dd if=/dev/tty bs=1 count=\(framedPaste.count) 2>/dev/null; exit\n"
+
+        try process.write(Data(command.utf8))
+        wait(for: [ready], timeout: 5)
+        try process.write(framedPaste)
+        wait(for: [received, exited], timeout: 15)
+        XCTAssertEqual(capture.matchCount, 1)
+    }
+
     func testShellRoundTripResizeAndExitStatus() throws {
         let outputReceived = expectation(description: "PTY output")
         let processExited = expectation(description: "PTY exit")
@@ -167,6 +236,36 @@ final class PTYProcessTests: XCTestCase {
             usleep(20_000)
         } while clock.now < deadline
         return false
+    }
+}
+
+private final class DataPTYCapture: @unchecked Sendable {
+    private let lock = NSLock()
+    private let expected: Data
+    private let expectation: XCTestExpectation
+    private var data = Data()
+    private var fulfilled = false
+
+    init(expected: Data, expectation: XCTestExpectation) {
+        self.expected = expected
+        self.expectation = expectation
+    }
+
+    var matchCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return data.range(of: expected) == nil ? 0 : 1
+    }
+
+    func append(_ chunk: Data) {
+        lock.lock()
+        data.append(chunk)
+        let shouldFulfill = !fulfilled && data.range(of: expected) != nil
+        fulfilled = fulfilled || shouldFulfill
+        lock.unlock()
+        if shouldFulfill {
+            expectation.fulfill()
+        }
     }
 }
 

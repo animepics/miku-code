@@ -5,6 +5,10 @@ import Foundation
 final class PTYProcess: @unchecked Sendable {
     typealias OutputHandler = @Sendable (Data) -> Void
     typealias ExitHandler = @Sendable (Int32) -> Void
+    typealias InputErrorHandler = @Sendable (TerminalSessionError) -> Void
+    typealias WriteOperation = @Sendable (Int32, UnsafeRawBufferPointer) -> PTYWriteResult
+
+    static let outboundCapacity = 1_048_576
 
     private static let forceStopQueue = DispatchQueue(
         label: "io.mikucode.terminal.pty.force-stop",
@@ -19,17 +23,24 @@ final class PTYProcess: @unchecked Sendable {
     )
     private let queueKey = DispatchSpecificKey<Void>()
     private let readSource: any DispatchSourceRead
+    private let writeSource: any DispatchSourceWrite
     private let onOutput: OutputHandler
     private let onExit: ExitHandler
+    private let onInputError: InputErrorHandler
+    private let writeOperation: WriteOperation
     private let state = PTYProcessState()
     private var readBuffer = [UInt8](repeating: 0, count: 8_192)
+    private var pendingInput = PTYOutboundBuffer(capacity: PTYProcess.outboundCapacity)
+    private var writeSourceResumed = false
+    private var writeSourceCancelled = false
 
     static func launch(
         shell: String,
         columns: Int = 80,
         rows: Int = 24,
         onOutput: @escaping OutputHandler,
-        onExit: @escaping ExitHandler
+        onExit: @escaping ExitHandler,
+        onInputError: @escaping InputErrorHandler = { _ in }
     ) throws -> PTYProcess {
         guard let shellPath = strdup(shell),
               let loginArgument = strdup("-l")
@@ -88,7 +99,9 @@ final class PTYProcess: @unchecked Sendable {
             processID: pid,
             masterFileDescriptor: master,
             onOutput: onOutput,
-            onExit: onExit
+            onExit: onExit,
+            onInputError: onInputError,
+            writeOperation: Self.systemWrite
         )
     }
 
@@ -96,14 +109,22 @@ final class PTYProcess: @unchecked Sendable {
         processID: pid_t,
         masterFileDescriptor: Int32,
         onOutput: @escaping OutputHandler,
-        onExit: @escaping ExitHandler
+        onExit: @escaping ExitHandler,
+        onInputError: @escaping InputErrorHandler,
+        writeOperation: @escaping WriteOperation
     ) {
         self.processID = processID
         self.masterFileDescriptor = masterFileDescriptor
         self.onOutput = onOutput
         self.onExit = onExit
+        self.onInputError = onInputError
+        self.writeOperation = writeOperation
         queue.setSpecific(key: queueKey, value: ())
         readSource = DispatchSource.makeReadSource(
+            fileDescriptor: masterFileDescriptor,
+            queue: queue
+        )
+        writeSource = DispatchSource.makeWriteSource(
             fileDescriptor: masterFileDescriptor,
             queue: queue
         )
@@ -112,6 +133,9 @@ final class PTYProcess: @unchecked Sendable {
         }
         readSource.setCancelHandler { [masterFileDescriptor] in
             Darwin.close(masterFileDescriptor)
+        }
+        writeSource.setEventHandler { [weak self] in
+            self?.drainPendingInput()
         }
         readSource.resume()
         monitorExit()
@@ -122,28 +146,12 @@ final class PTYProcess: @unchecked Sendable {
     }
 
     func write(_ data: Data) throws {
-        guard isProcessActive else { throw TerminalSessionError.notRunning }
         guard !data.isEmpty else { throw TerminalSessionError.emptyInput }
 
-        try data.withUnsafeBytes { rawBuffer in
-            guard let baseAddress = rawBuffer.baseAddress else {
-                throw TerminalSessionError.emptyInput
-            }
-            var sent = 0
-            while sent < rawBuffer.count {
-                let count = Darwin.write(
-                    masterFileDescriptor,
-                    baseAddress.advanced(by: sent),
-                    rawBuffer.count - sent
-                )
-                if count > 0 {
-                    sent += count
-                } else if count < 0, errno == EINTR {
-                    continue
-                } else {
-                    throw TerminalSessionError.systemCall("write", errno)
-                }
-            }
+        try syncOnQueue {
+            guard isProcessActive else { throw TerminalSessionError.notRunning }
+            try pendingInput.enqueue(data)
+            drainPendingInput()
         }
     }
 
@@ -177,11 +185,11 @@ final class PTYProcess: @unchecked Sendable {
         _ = kill(processID, SIGHUP)
         if DispatchQueue.getSpecific(key: queueKey) != nil {
             drainAvailableOutput(whileInactive: true)
-            readSource.cancel()
+            cancelSourcesAndPendingInput()
         } else {
             queue.sync {
                 drainAvailableOutput(whileInactive: true)
-                readSource.cancel()
+                cancelSourcesAndPendingInput()
             }
         }
     }
@@ -254,16 +262,145 @@ final class PTYProcess: @unchecked Sendable {
             let shouldNotify = state.isActive
             state.isActive = false
             state.lock.unlock()
-            readSource.cancel()
+            cancelSourcesAndPendingInput()
             if shouldNotify {
                 onExit(status)
             }
         }
     }
 
+    private func syncOnQueue(_ work: () throws -> Void) rethrows {
+        if DispatchQueue.getSpecific(key: queueKey) != nil {
+            try work()
+        } else {
+            try queue.sync(execute: work)
+        }
+    }
+
+    private func drainPendingInput() {
+        guard isProcessActive else {
+            pendingInput.removeAll()
+            return
+        }
+        do {
+            let result = try pendingInput.drain { [masterFileDescriptor, writeOperation] data in
+                data.withUnsafeBytes { rawBuffer in
+                    writeOperation(masterFileDescriptor, rawBuffer)
+                }
+            }
+            if result == .wouldBlock {
+                resumeWriteSource()
+            } else {
+                suspendWriteSource()
+            }
+        } catch let error as TerminalSessionError {
+            pendingInput.removeAll()
+            suspendWriteSource()
+            onInputError(error)
+        } catch {
+            pendingInput.removeAll()
+            suspendWriteSource()
+            onInputError(.systemCall("write", EIO))
+        }
+    }
+
+    private func resumeWriteSource() {
+        guard !writeSourceCancelled, !writeSourceResumed else { return }
+        writeSource.resume()
+        writeSourceResumed = true
+    }
+
+    private func suspendWriteSource() {
+        guard writeSourceResumed else { return }
+        writeSource.suspend()
+        writeSourceResumed = false
+    }
+
+    private func cancelSourcesAndPendingInput() {
+        pendingInput.removeAll()
+        guard !writeSourceCancelled else { return }
+        if !writeSourceResumed {
+            writeSource.resume()
+            writeSourceResumed = true
+        }
+        writeSource.cancel()
+        writeSourceCancelled = true
+        readSource.cancel()
+    }
+
+    private static let systemWrite: WriteOperation = { fileDescriptor, buffer in
+        let count = Darwin.write(fileDescriptor, buffer.baseAddress, buffer.count)
+        if count > 0 { return .written(count) }
+        if count == 0 { return .failed(EIO) }
+        if errno == EINTR { return .interrupted }
+        if errno == EAGAIN || errno == EWOULDBLOCK { return .wouldBlock }
+        return .failed(errno)
+    }
+
     private static func exitCode(fromWaitStatus status: Int32) -> Int32 {
         let signal = status & 0x7F
         return signal == 0 ? (status >> 8) & 0xFF : 128 + signal
+    }
+}
+
+enum PTYWriteResult: Equatable, Sendable {
+    case written(Int)
+    case interrupted
+    case wouldBlock
+    case failed(Int32)
+}
+
+struct PTYOutboundBuffer: Sendable {
+    private struct Chunk: Sendable {
+        var data: Data
+        var offset: Int
+    }
+
+    let capacity: Int
+    private(set) var byteCount = 0
+    private var chunks: [Chunk] = []
+
+    init(capacity: Int) {
+        self.capacity = capacity
+    }
+
+    mutating func enqueue(_ data: Data) throws {
+        guard data.count <= capacity - byteCount else {
+            throw TerminalSessionError.inputQueueFull
+        }
+        chunks.append(Chunk(data: data, offset: 0))
+        byteCount += data.count
+    }
+
+    mutating func drain(using write: (Data) -> PTYWriteResult) throws -> PTYWriteResult {
+        while !chunks.isEmpty {
+            let chunk = chunks[0]
+            let remaining = Data(chunk.data.dropFirst(chunk.offset))
+            switch write(remaining) {
+            case let .written(count):
+                guard count > 0, count <= remaining.count else {
+                    throw TerminalSessionError.systemCall("write", EIO)
+                }
+                byteCount -= count
+                if count == remaining.count {
+                    chunks.removeFirst()
+                } else {
+                    chunks[0].offset += count
+                }
+            case .interrupted:
+                continue
+            case .wouldBlock:
+                return .wouldBlock
+            case let .failed(code):
+                throw TerminalSessionError.systemCall("write", code)
+            }
+        }
+        return .written(0)
+    }
+
+    mutating func removeAll() {
+        chunks.removeAll(keepingCapacity: true)
+        byteCount = 0
     }
 }
 

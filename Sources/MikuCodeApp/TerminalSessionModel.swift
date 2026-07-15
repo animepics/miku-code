@@ -316,6 +316,7 @@ extension TerminalSessionError: LocalizedError {
         case .emptyInput: "Empty terminal input is invalid."
         case .invalidPaste: "Terminal paste contains unsupported control characters."
         case .invalidSize: "Terminal dimensions must be positive."
+        case .inputQueueFull: "Terminal input queue is full."
         case let .launchFailed(code): "The shell could not launch (\(code))."
         case let .systemCall(name, code): "\(name) failed (errno \(code))."
         }
