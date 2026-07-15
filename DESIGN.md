@@ -9,7 +9,7 @@ space.
 
 | State | Surface | PTY |
 | --- | --- | --- |
-| `idle` | Transparent panel; a smooth 2D virtual-streamer Miku walks slowly along the lower-right wallpaper area and reveals a terminal bubble on hover | Stopped |
+| `idle` | Transparent panel; a centered cute chibi Miku stays in place with a restrained idle float and reveals a terminal bubble on hover | Stopped |
 | `opening` | Same panel transitions to the active composition | Stopped |
 | `terminal` | Screen-sized, borderless, normal-level panel with a large speech-bubble PTY terminal, compact MikuCode header, and Miku right rail | Running and directly focused |
 | `closing` | Active composition leaves the same panel | Stopped, drained, and persisted |
@@ -24,7 +24,8 @@ use the close transition and return to `idle`.
 - The idle panel is fully transparent, shadowless, and passes pointer events
   through outside its documented 220 × 360 point lower-right Miku region.
 - Hover shifts Miku's focus toward the user and reveals a small speech-bubble
-  terminal affordance. Her artwork switches to a direct, attentive gaze.
+  terminal affordance. The idle chibi artwork remains in place until the
+  terminal presentation becomes active.
   Clicking either Miku herself or that bubble begins the terminal transition.
 - In terminal state, the bubble header contains `miku-code` and one close
   control. Clicking it or expanded Miku closes the terminal and returns to idle.
@@ -56,7 +57,8 @@ shadow, and white terminal text. The header uses compact rounded app type with
 monospaced `agent terminal` and PTY state labels, making the surface read as a
 coding-agent workspace rather than a generic terminal emulator. The app icon is a separate
 terminal-and-Miku asset; the desktop companion contains only the 2D Miku
-character. Idle artwork crossfades between left and right walking frames while
-moving horizontally above a subtle teal ground shadow; hover and terminal states use the focus frame. ANSI colors
+character. Idle artwork stays centered above a subtle teal ground shadow with
+a restrained vertical float; opening, active terminal, and closing states use
+the focus frame as the deliberate zoom transition. ANSI colors
 are confined to terminal output. Reduce Motion removes companion float and
 state transitions while preserving state changes.
