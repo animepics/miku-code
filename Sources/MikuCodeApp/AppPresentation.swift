@@ -161,7 +161,7 @@ enum PresentationLayout {
             width: max(1, mikuMaxX - mikuMinX),
             height: mikuHeight
         )
-        let idleSize = CGSize(width: 160, height: 280)
+        let idleSize = CGSize(width: 200, height: 340)
         let idleEntryFrame = CGRect(
             x: width - MikuVisualTokens.space6 - idleSize.width,
             y: height - MikuVisualTokens.space6 - idleSize.height,

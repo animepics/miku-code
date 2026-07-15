@@ -122,10 +122,10 @@ final class PresentationLayoutTests: XCTestCase {
         let size = CGSize(width: 1_440, height: 900)
         let frame = PresentationLayout.metrics(in: size).idleEntryFrame
 
-        XCTAssertEqual(frame.size, CGSize(width: 160, height: 280))
+        XCTAssertEqual(frame.size, CGSize(width: 200, height: 340))
         XCTAssertEqual(frame.maxX, size.width - 24)
         XCTAssertEqual(frame.maxY, size.height - 24)
-        XCTAssertLessThan(frame.width * frame.height, size.width * size.height * 0.04)
+        XCTAssertLessThan(frame.width * frame.height, size.width * size.height * 0.06)
     }
 }
 

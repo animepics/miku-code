@@ -18,6 +18,15 @@ final class AppShellPolicyTests: XCTestCase {
 
         XCTAssertTrue(originalPanel.styleMask.contains(.nonactivatingPanel))
         XCTAssertFalse(originalPanel.ignoresMouseEvents)
+        XCTAssertTrue(
+            originalPanel.canBecomeKey,
+            "The idle Miku panel must accept the click that opens the terminal."
+        )
+        XCTAssertGreaterThan(
+            originalPanel.level.rawValue,
+            Int(CGWindowLevelForKey(.desktopIconWindow)),
+            "The idle Miku panel must be above Finder's desktop layer to receive clicks."
+        )
         coordinator.requestOpen()
         XCTAssertTrue(originalPanel === coordinator.panel)
         XCTAssertFalse(originalPanel.styleMask.contains(.nonactivatingPanel))
@@ -44,6 +53,52 @@ final class AppShellPolicyTests: XCTestCase {
 
         root.idlePassthroughEnabled = false
         XCTAssertTrue(root.hitTest(CGPoint(x: 200, y: 200)) === hostedContent)
+    }
+
+    func testClickingVisibleMikuCharacterOpensTheTerminalPanel() throws {
+        let session = TerminalSessionModel(
+            persistence: TerminalSessionPersistence(url: nil),
+            shell: "/bin/sh"
+        )
+        let coordinator = MikuPanelCoordinator(
+            screenFrame: CGRect(x: 0, y: 0, width: 1_280, height: 800),
+            terminalSession: session,
+            ordersFront: false
+        )
+        let idleFrame = PresentationLayout
+            .metrics(in: coordinator.panel.contentView!.bounds.size)
+            .idleEntryFrame
+        let clickPoint = CGPoint(
+            x: idleFrame.midX,
+            y: coordinator.panel.contentView!.bounds.height - idleFrame.midY
+        )
+        let down = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: clickPoint,
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: coordinator.panel.windowNumber,
+            context: nil,
+            eventNumber: 0,
+            clickCount: 1,
+            pressure: 1
+        ))
+        let up = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseUp,
+            location: clickPoint,
+            modifierFlags: [],
+            timestamp: 0.1,
+            windowNumber: coordinator.panel.windowNumber,
+            context: nil,
+            eventNumber: 0,
+            clickCount: 1,
+            pressure: 0
+        ))
+
+        coordinator.panel.sendEvent(down)
+        coordinator.panel.sendEvent(up)
+
+        XCTAssertEqual(coordinator.panel.level, .normal)
     }
 
     func testCommandWRoutesToCloseWithoutClosingPanel() throws {

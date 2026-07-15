@@ -86,11 +86,15 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
     private func configurePanelBase() {
         panel.delegate = self
         panel.onCloseRequest = { [weak self] in self?.requestClose() }
+        panel.onIdleEntryClick = { [weak self] point in
+            self?.openIdleEntry(at: point)
+        }
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.hasShadow = false
         panel.isMovable = false
         panel.isMovableByWindowBackground = false
+        panel.becomesKeyOnlyIfNeeded = true
         panel.animationBehavior = .none
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
@@ -152,17 +156,25 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
             .idleEntryFrame
     }
 
+    private func openIdleEntry(at windowPoint: NSPoint) {
+        guard presentation.state == .idle else { return }
+        let point = hitTestView.convert(windowPoint, from: nil)
+        guard hitTestView.interactiveRegion.contains(point) else { return }
+        requestOpen()
+    }
+
     private static let desktopCompanionLevel = NSWindow.Level(
-        rawValue: Int(CGWindowLevelForKey(.desktopWindow)) + 1
+        rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1
     )
 }
 
 final class MikuPanel: NSPanel {
     var isTerminalPresented = false
     var onCloseRequest: (() -> Void)?
+    var onIdleEntryClick: ((NSPoint) -> Void)?
 
     override var canBecomeKey: Bool {
-        isTerminalPresented
+        true
     }
 
     override var canBecomeMain: Bool {
@@ -191,6 +203,12 @@ final class MikuPanel: NSPanel {
 
     override func performClose(_ sender: Any?) {
         onCloseRequest?()
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        super.sendEvent(event)
+        guard event.type == .leftMouseUp, !isTerminalPresented else { return }
+        onIdleEntryClick?(event.locationInWindow)
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
