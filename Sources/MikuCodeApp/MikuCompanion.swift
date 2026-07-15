@@ -70,7 +70,6 @@ struct MikuCompanion: View {
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isFloating = false
     let scale: Scale
     let looksAtUser: Bool
 
@@ -89,51 +88,31 @@ struct MikuCompanion: View {
                     .offset(y: -14)
                     .accessibilityHidden(true)
             }
-            Image(nsImage: currentArtwork)
-                .resizable()
-                .interpolation(.high)
-                .scaledToFit()
-                .scaleEffect(scale == .idle ? 1.16 : 1)
-                .scaleEffect(looksAtUser ? 1.035 : 1)
-                .saturation(looksAtUser ? 1.08 : 0.98)
-                .brightness(looksAtUser ? 0.025 : 0)
-                .offset(y: floatingOffset)
-                .shadow(
-                    color: MikuVisualTokens.mikuTeal.opacity(scale == .idle ? 0.14 : 0.10),
-                    radius: scale == .idle ? 12 : 18
-                )
-                .animation(
-                    reduceMotion ? nil : .easeInOut(duration: 0.22),
-                    value: looksAtUser
-                )
-                .onAppear { updateMotion() }
-                .onChange(of: reduceMotion) { _, _ in updateMotion() }
+            if scale == .idle {
+                artwork(MikuArtwork.idle, opacity: looksAtUser ? 0 : 1)
+                artwork(MikuArtwork.idleFocus, opacity: looksAtUser ? 1 : 0)
+            } else {
+                artwork(MikuArtwork.focus, opacity: 1)
+            }
         }
     }
 
-    private var currentArtwork: NSImage {
-        if scale == .active {
-            return MikuArtwork.focus
-        }
-        return MikuArtwork.idle
-    }
-
-    private var floatingOffset: CGFloat {
-        guard scale == .idle, !reduceMotion else { return 0 }
-        return isFloating ? -4 : 2
-    }
-
-    private func updateMotion() {
-        guard scale == .idle, !reduceMotion else {
-            isFloating = false
-            return
-        }
-        withAnimation(
-            .easeInOut(duration: MikuVisualTokens.idleFloatDuration)
-                .repeatForever(autoreverses: true)
-        ) {
-            isFloating = true
-        }
+    private func artwork(_ image: NSImage, opacity: Double) -> some View {
+        Image(nsImage: image)
+            .resizable()
+            .interpolation(.high)
+            .scaledToFit()
+            .scaleEffect(scale == .idle ? 1.16 : 1)
+            .saturation(scale == .idle ? 0.98 : 1)
+            .opacity(opacity)
+            .shadow(
+                color: MikuVisualTokens.mikuTeal.opacity(scale == .idle ? 0.14 : 0.10),
+                radius: scale == .idle ? 12 : 18
+            )
+            .animation(
+                reduceMotion ? nil : .easeInOut(duration: 0.18),
+                value: looksAtUser
+            )
     }
 }
 
@@ -141,6 +120,7 @@ struct MikuCompanion: View {
 enum MikuArtwork {
     static let appIcon = image(named: "MikuCodeIcon")
     static let idle = image(named: "MikuIdle")
+    static let idleFocus = image(named: "MikuIdleFocus")
     static let focus = image(named: "MikuFocus")
 
     private static func image(named name: String) -> NSImage {

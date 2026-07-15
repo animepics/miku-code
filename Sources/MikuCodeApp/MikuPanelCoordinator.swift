@@ -64,9 +64,8 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
 
     func completeClosing() {
         guard presentation.finishClosing() else { return }
-        configurePanel(for: .idle)
+        configurePanel(for: .idle, idleLevel: .floating)
         guard ordersFront else { return }
-        NSApplication.shared.deactivate()
         panel.orderFrontRegardless()
     }
 
@@ -145,13 +144,16 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
         self.hostingView = hostingView
     }
 
-    private func configurePanel(for state: PresentationState) {
+    private func configurePanel(
+        for state: PresentationState,
+        idleLevel: NSWindow.Level? = nil
+    ) {
         panel.isTerminalPresented = state != .idle
         hitTestView.idlePassthroughEnabled = state == .idle
 
         if state == .idle {
             panel.styleMask = [.borderless, .nonactivatingPanel]
-            panel.level = Self.desktopCompanionLevel
+            panel.level = idleLevel ?? Self.desktopCompanionLevel
             panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         } else {
             panel.styleMask = [.borderless]

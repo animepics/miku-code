@@ -12,7 +12,7 @@ the Dock. Development `swift run` output is not part of the product UI.
 
 | State | Surface | PTY |
 | --- | --- | --- |
-| `idle` | Transparent panel; a centered cute chibi Miku stays in place with a restrained idle float and reveals a terminal bubble on hover | Stopped |
+| `idle` | Transparent panel; a centered front-facing chibi Miku stays still, changes to attentive eye contact on hover, and reveals a terminal bubble | Stopped |
 | `opening` | Same panel transitions to the active composition | Stopped |
 | `terminal` | Screen-sized, borderless, normal-level panel with a large speech-bubble PTY terminal, compact MikuCode header, and Miku right rail | Running and directly focused |
 | `closing` | Active composition leaves the same panel | Stopped, drained, and persisted |
@@ -29,13 +29,15 @@ use the close transition and return to `idle`.
 - Idle Miku normally sits at the desktop layer so ordinary windows can cover
   her. Selecting MikuCode in the Dock temporarily promotes that companion above
   open windows; it returns to the desktop layer when the app loses focus.
-- Hover shifts Miku's focus toward the user and reveals a small speech-bubble
-  terminal affordance. The idle chibi artwork remains in place until the
-  terminal presentation becomes active.
+- Hover crossfades Miku's idle art into an attentive front-facing gaze and
+  reveals a small speech-bubble terminal affordance. The companion never walks,
+  slides, or bobs in idle; only the intentional gaze state changes.
   Clicking either Miku herself or that bubble begins the terminal transition.
 - In terminal state, the bubble header contains `miku-code` and one close
-  control. Clicking it or expanded Miku stops the terminal and returns the same
-  running app to its small idle desktop companion; it never quits MikuCode.
+  control. Hovering expanded Miku reveals a close marker. Clicking either close
+  target stops the terminal and returns the same running app to its small idle
+  companion at the floating layer; it only returns behind other apps after the
+  app itself loses focus, and never quits MikuCode.
 - The terminal header is an agent-workspace cue, not a toolbar: it contains the
   app name, the actual PTY state, and one close control. There are no traffic
   lights, provider selectors, text fields, paging/search controls, or permanent
@@ -67,8 +69,9 @@ shadow, and white terminal text. The header uses compact rounded app type with
 monospaced `agent terminal` and PTY state labels, making the surface read as a
 coding-agent workspace rather than a generic terminal emulator. The app icon is a separate
 terminal-and-Miku asset; the desktop companion contains only the 2D Miku
-character. Idle artwork stays centered above a subtle teal ground shadow with
-a restrained vertical float; opening, active terminal, and closing states use
-the focus frame as the deliberate zoom transition. ANSI colors
+character. Idle artwork stays centered and still above a subtle teal ground
+shadow. Its only idle motion is an intentional crossfade to an attentive gaze
+on hover; opening, active terminal, and closing states use the focus frame as
+the deliberate zoom transition. ANSI colors
 are confined to terminal output. Reduce Motion removes companion float and
 state transitions while preserving state changes.

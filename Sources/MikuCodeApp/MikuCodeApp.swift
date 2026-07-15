@@ -62,6 +62,7 @@ struct MikuRootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var resizedTerminalFrame: CGRect?
     @State private var resizeOrigin: CGRect?
+    @State private var isActiveMikuHovering = false
 
     let onOpen: () -> Void
     let onOpeningComplete: () -> Void
@@ -140,13 +141,19 @@ struct MikuRootView: View {
                 y: terminalFrame.midY
             )
             Button(action: onClose) {
-                MikuCompanion(scale: .active)
+                ActiveMikuCloseTarget(isHovering: isActiveMikuHovering)
             }
             .buttonStyle(.plain)
                 .frame(width: mikuFrame.width, height: mikuFrame.height)
                 .position(x: mikuFrame.midX, y: mikuFrame.midY)
-                .accessibilityLabel("Close terminal")
-                .accessibilityHint("Return MikuCode to the desktop")
+                .contentShape(Rectangle())
+                .onHover { hovering in
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: MikuVisualTokens.pressDuration)) {
+                        isActiveMikuHovering = hovering
+                    }
+                }
+                .accessibilityLabel("Return Miku to desktop")
+                .accessibilityHint("Click the focused Miku to close the terminal")
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("MikuCode terminal")
@@ -192,6 +199,34 @@ struct MikuRootView: View {
             onClosingComplete()
         case .idle, .terminal:
             break
+        }
+    }
+}
+
+struct ActiveMikuCloseTarget: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let isHovering: Bool
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            MikuCompanion(scale: .active)
+            if isHovering {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(MikuVisualTokens.terminalText)
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(MikuVisualTokens.agentControl))
+                    .overlay {
+                        Circle().stroke(MikuVisualTokens.bubbleRim, lineWidth: 1)
+                    }
+                    .padding(MikuVisualTokens.space3)
+                    .transition(
+                        reduceMotion
+                            ? .identity
+                            : .opacity.combined(with: .scale(scale: 0.85))
+                    )
+                    .accessibilityHidden(true)
+            }
         }
     }
 }

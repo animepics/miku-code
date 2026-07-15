@@ -165,7 +165,10 @@ final class PresentationLayoutTests: XCTestCase {
 
         XCTAssertEqual(frame.size, CGSize(width: 220, height: 360))
         XCTAssertEqual(frame.maxX, size.width - 24)
-        XCTAssertEqual(frame.maxY, size.height - 24)
+        XCTAssertEqual(
+            frame.maxY,
+            size.height - MikuVisualTokens.space6 - MikuVisualTokens.idleBottomLift
+        )
         XCTAssertLessThan(frame.width * frame.height, size.width * size.height * 0.07)
     }
 }

@@ -5,6 +5,48 @@ import XCTest
 
 @MainActor
 final class TerminalVisualSmokeTests: XCTestCase {
+    func testIdleGazeRendersAttentiveChibi() throws {
+        let size = CGSize(width: 220, height: 360)
+        let bitmap = try render(
+            MikuCompanion(scale: .idle, looksAtUser: true),
+            size: size
+        )
+
+        XCTAssertGreaterThan(nontransparentSampleRatio(in: bitmap), 0.10)
+
+        if let captureDirectory = ProcessInfo.processInfo.environment["MIKUCODE_CAPTURE_DIR"] {
+            let directory = URL(fileURLWithPath: captureDirectory, isDirectory: true)
+            try FileManager.default.createDirectory(
+                at: directory,
+                withIntermediateDirectories: true
+            )
+            try pngData(from: bitmap).write(
+                to: directory.appendingPathComponent("idle-gaze.png")
+            )
+        }
+    }
+
+    func testActiveMikuHoverRendersCloseAffordance() throws {
+        let size = CGSize(width: 260, height: 640)
+        let bitmap = try render(
+            ActiveMikuCloseTarget(isHovering: true),
+            size: size
+        )
+
+        XCTAssertGreaterThan(nontransparentSampleRatio(in: bitmap), 0.12)
+
+        if let captureDirectory = ProcessInfo.processInfo.environment["MIKUCODE_CAPTURE_DIR"] {
+            let directory = URL(fileURLWithPath: captureDirectory, isDirectory: true)
+            try FileManager.default.createDirectory(
+                at: directory,
+                withIntermediateDirectories: true
+            )
+            try pngData(from: bitmap).write(
+                to: directory.appendingPathComponent("active-miku-hover.png")
+            )
+        }
+    }
+
     func testResizedTerminalBubbleRendersWithinBounds() throws {
         let displaySize = CGSize(width: 1_440, height: 900)
         let defaultFrame = PresentationLayout.metrics(in: displaySize).terminalFrame

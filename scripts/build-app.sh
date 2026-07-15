@@ -23,6 +23,8 @@ cp -R "$bin_dir/MikuCodeApp_MikuCodeApp.bundle" \
     "$output_dir/MikuCodeApp_MikuCodeApp.bundle"
 cp -R "$bin_dir/MikuCodeApp_MikuCodeApp.bundle" \
     "$output_dir/Contents/Resources/MikuCodeApp_MikuCodeApp.bundle"
+cp "$root_dir/Sources/MikuCodeApp/Assets/MikuCodeIcon.icns" \
+    "$output_dir/Contents/Resources/MikuCodeIcon.icns"
 
 cat > "$output_dir/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -35,6 +37,8 @@ cat > "$output_dir/Contents/Info.plist" <<'PLIST'
     <string>MikuCodeApp</string>
     <key>CFBundleIdentifier</key>
     <string>com.animepics.mikucode</string>
+    <key>CFBundleIconFile</key>
+    <string>MikuCodeIcon.icns</string>
     <key>CFBundleName</key>
     <string>MikuCode</string>
     <key>CFBundlePackageType</key>

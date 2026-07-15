@@ -98,10 +98,7 @@ final class AppShellPolicyTests: XCTestCase {
         XCTAssertTrue(panel === coordinator.panel)
         XCTAssertFalse(session.isRunning)
         XCTAssertTrue(panel.styleMask.contains(.nonactivatingPanel))
-        XCTAssertGreaterThan(
-            panel.level.rawValue,
-            Int(CGWindowLevelForKey(.desktopIconWindow))
-        )
+        XCTAssertEqual(panel.level, .floating)
     }
 
     func testClickingVisibleMikuCharacterOpensTheTerminalPanel() throws {

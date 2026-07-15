@@ -237,7 +237,7 @@ enum PresentationLayout {
         let idleSize = CGSize(width: 220, height: 360)
         let idleEntryFrame = CGRect(
             x: width - MikuVisualTokens.space6 - idleSize.width,
-            y: height - MikuVisualTokens.space6 - idleSize.height,
+            y: height - MikuVisualTokens.space6 - MikuVisualTokens.idleBottomLift - idleSize.height,
             width: idleSize.width,
             height: idleSize.height
         )
@@ -273,7 +273,7 @@ enum MikuVisualTokens {
 
     static let openingDuration = 0.24
     static let closingDuration = 0.18
-    static let idleFloatDuration = 1.8
+    static let idleBottomLift: CGFloat = 32
     static let pressDuration = 0.12
     static let terminalResizeHitSize: CGFloat = 12
 
