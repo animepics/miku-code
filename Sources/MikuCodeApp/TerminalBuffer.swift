@@ -74,9 +74,15 @@ struct TerminalBuffer: Sendable {
             cursor = min(savedCursor, currentLine.cells.count)
         case let .bracketedPaste(enabled):
             isBracketedPasteEnabled = enabled
+        case .malformed:
+            break
         case let .csi(parameters, final):
             handleCSI(parameters: parameters, final: final)
         }
+    }
+    mutating func recoverFromInputDiscontinuity() {
+        parser.reset()
+        utf8Decoder.reset()
     }
     private mutating func consumeGround(_ byte: UInt8) {
         switch byte {

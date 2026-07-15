@@ -47,6 +47,7 @@ final class TerminalSessionModel: ObservableObject {
             isBracketedPasteEnabled = buffer.isBracketedPasteEnabled
             publishSnapshot()
         }
+        pendingOutput.reset(bracketedPasteEnabled: buffer.isBracketedPasteEnabled)
 
         do {
             let launchSize = lastSize ?? (80, 24)
@@ -152,12 +153,18 @@ final class TerminalSessionModel: ObservableObject {
     }
 
     private func flushPendingOutput() {
-        let chunks = pendingOutput.takeAll()
-        guard !chunks.isEmpty else { return }
-        for chunk in chunks {
+        let batch = pendingOutput.takeAll()
+        guard !batch.chunks.isEmpty else {
+            isBracketedPasteEnabled = batch.isBracketedPasteEnabled
+            return
+        }
+        if batch.hasDiscontinuity {
+            buffer.recoverFromInputDiscontinuity()
+        }
+        for chunk in batch.chunks {
             buffer.ingest(chunk)
         }
-        isBracketedPasteEnabled = buffer.isBracketedPasteEnabled
+        isBracketedPasteEnabled = batch.isBracketedPasteEnabled
         publishSnapshot()
     }
 
@@ -211,12 +218,33 @@ final class TerminalSessionModel: ObservableObject {
     }
 }
 
-private final class PendingTerminalOutputQueue: @unchecked Sendable {
-    private static let maximumByteCount = 1024 * 1024
+struct PendingTerminalOutputBatch: Sendable {
+    let chunks: [Data]
+    let hasDiscontinuity: Bool
+    let isBracketedPasteEnabled: Bool
+}
+
+final class PendingTerminalOutputQueue: @unchecked Sendable {
+    private let maximumByteCount: Int
 
     private let lock = NSLock()
     private var chunks: [Data] = []
     private var byteCount = 0
+    private var hasDiscontinuity = false
+    private var protocolState = TerminalProtocolState()
+
+    init(maximumByteCount: Int = 1024 * 1024) {
+        self.maximumByteCount = max(1, maximumByteCount)
+    }
+
+    func reset(bracketedPasteEnabled: Bool = false) {
+        lock.lock()
+        defer { lock.unlock() }
+        chunks.removeAll(keepingCapacity: true)
+        byteCount = 0
+        hasDiscontinuity = false
+        protocolState.reset(bracketedPasteEnabled: bracketedPasteEnabled)
+    }
 
     func append(_ data: Data) -> Bool {
         guard !data.isEmpty else { return false }
@@ -224,26 +252,37 @@ private final class PendingTerminalOutputQueue: @unchecked Sendable {
         defer { lock.unlock() }
 
         let wasEmpty = byteCount == 0
-        if data.count >= Self.maximumByteCount {
-            chunks = [Data(data.suffix(Self.maximumByteCount))]
-            byteCount = Self.maximumByteCount
+        protocolState.consume(data)
+        if data.count >= maximumByteCount {
+            chunks = [Data(data.suffix(maximumByteCount))]
+            byteCount = maximumByteCount
+            hasDiscontinuity = hasDiscontinuity || data.count > maximumByteCount || !wasEmpty
             return wasEmpty
         }
 
         chunks.append(data)
         byteCount += data.count
-        dropOldestBytes(byteCount - Self.maximumByteCount)
+        let droppedByteCount = byteCount - maximumByteCount
+        if droppedByteCount > 0 {
+            hasDiscontinuity = true
+            dropOldestBytes(droppedByteCount)
+        }
         return wasEmpty
     }
 
-    func takeAll() -> [Data] {
+    func takeAll() -> PendingTerminalOutputBatch {
         lock.lock()
         defer { lock.unlock() }
 
-        let pending = chunks
+        let batch = PendingTerminalOutputBatch(
+            chunks: chunks,
+            hasDiscontinuity: hasDiscontinuity,
+            isBracketedPasteEnabled: protocolState.isBracketedPasteEnabled
+        )
         chunks.removeAll(keepingCapacity: true)
         byteCount = 0
-        return pending
+        hasDiscontinuity = false
+        return batch
     }
 
     private func dropOldestBytes(_ count: Int) {

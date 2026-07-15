@@ -112,6 +112,61 @@ final class TerminalBufferTests: XCTestCase {
         XCTAssertFalse(buffer.isBracketedPasteEnabled)
     }
 
+    func testRecoversVisualParserAfterDroppedUTF8AndANSIPrefixes() {
+        let queue = PendingTerminalOutputQueue(maximumByteCount: 8)
+        let oversized = Data("drop".utf8)
+            + Data([0xEB, 0xB0, 0x1B, 0x5B, 0xB8])
+            + Data("31mkept".utf8)
+        XCTAssertTrue(queue.append(oversized))
+
+        let batch = queue.takeAll()
+        XCTAssertTrue(batch.hasDiscontinuity)
+
+        var buffer = TerminalBuffer()
+        buffer.recoverFromInputDiscontinuity()
+        for chunk in batch.chunks {
+            buffer.ingest(chunk)
+        }
+
+        XCTAssertEqual(buffer.snapshot.plainText, "�31mkept")
+        XCTAssertEqual(buffer.snapshot.lines[0].cells.last?.style, .default)
+    }
+
+    func testProtocolModeSurvivesDisplayDropAndTracksLaterDisable() {
+        let queue = PendingTerminalOutputQueue(maximumByteCount: 8)
+        var buffer = TerminalBuffer()
+
+        XCTAssertTrue(queue.append(Data("prefix\u{1B}[?2004h".utf8)))
+        XCTAssertFalse(queue.append(Data("oversized".utf8)))
+
+        let droppedBatch = queue.takeAll()
+        XCTAssertTrue(droppedBatch.hasDiscontinuity)
+        XCTAssertTrue(droppedBatch.isBracketedPasteEnabled)
+
+        buffer.recoverFromInputDiscontinuity()
+        for chunk in droppedBatch.chunks {
+            buffer.ingest(chunk)
+        }
+
+        XCTAssertTrue(queue.append(Data("\u{1B}[?2004l".utf8)))
+        let disabledBatch = queue.takeAll()
+        XCTAssertFalse(disabledBatch.isBracketedPasteEnabled)
+        for chunk in disabledBatch.chunks {
+            buffer.ingest(chunk)
+        }
+        XCTAssertFalse(buffer.isBracketedPasteEnabled)
+    }
+
+    func testProtocolModeFailsClosedOnOversizedCSI() {
+        var state = TerminalProtocolState()
+        state.consume(Data("\u{1B}[?2004h".utf8))
+        XCTAssertTrue(state.isBracketedPasteEnabled)
+
+        state.consume(Data([0x1B, 0x5B] + Array(repeating: 0x31, count: 65)))
+
+        XCTAssertFalse(state.isBracketedPasteEnabled)
+    }
+
     func testCapsCombiningScalarsWithoutGrowingStoredCells() {
         let maximumScalarsPerCell = 32
         var buffer = TerminalBuffer(maxLines: 1, maxCells: 1)

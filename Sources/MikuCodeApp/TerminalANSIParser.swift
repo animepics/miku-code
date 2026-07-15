@@ -1,3 +1,5 @@
+import Foundation
+
 struct TerminalANSIParser: Sendable {
     enum Event: Sendable {
         case ground(UInt8)
@@ -5,6 +7,7 @@ struct TerminalANSIParser: Sendable {
         case saveCursor
         case restoreCursor
         case bracketedPaste(enabled: Bool)
+        case malformed
         case csi(parameters: [Int], final: UInt8)
     }
 
@@ -107,6 +110,7 @@ struct TerminalANSIParser: Sendable {
             csiBytes.append(byte)
         } else {
             state = .ground
+            return .malformed
         }
         return nil
     }
@@ -117,6 +121,30 @@ struct TerminalANSIParser: Sendable {
         return String(decoding: clean, as: UTF8.self)
             .split(separator: ";", omittingEmptySubsequences: false)
             .map { Int($0) ?? 0 }
+    }
+}
+
+struct TerminalProtocolState: Sendable {
+    private var parser = TerminalANSIParser()
+    private(set) var isBracketedPasteEnabled = false
+
+    mutating func reset(bracketedPasteEnabled: Bool = false) {
+        parser.reset()
+        isBracketedPasteEnabled = bracketedPasteEnabled
+    }
+
+    mutating func consume(_ data: Data) {
+        for byte in data {
+            guard let event = parser.consume(byte) else { continue }
+            switch event {
+            case let .bracketedPaste(enabled):
+                isBracketedPasteEnabled = enabled
+            case .malformed:
+                isBracketedPasteEnabled = false
+            default:
+                break
+            }
+        }
     }
 }
 
