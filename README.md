@@ -13,7 +13,8 @@ fills the display with a speech-bubble terminal and Miku on the right.
   or that bubble opens the full terminal in the same panel.
 - The expanded terminal uses the default MikuCode theme with a compact
   `miku-code` header and close button. Selecting the expanded Miku or the
-  close button returns to idle.
+  close button returns the same running app to its small idle desktop Miku; it
+  does not quit MikuCode.
 - Printable keys, control sequences, paste, resize, paging, find, clear, and
   interrupt use terminal keyboard or native text-view actions; there are no
   permanent toolbars, text fields, buttons, status chips, or demo controls.
@@ -46,8 +47,14 @@ third-party runtime dependencies.
 ```sh
 swift build -Xswiftc -warnings-as-errors
 swift test -Xswiftc -warnings-as-errors
-swift run MikuCodeApp
+./scripts/build-app.sh
+open build/MikuCode.app
 ```
+
+`MikuCode.app` is the normal Dock-launchable application and does not keep a
+terminal emulator open. `swift run MikuCodeApp` is only a development launcher:
+it intentionally runs as a child of the terminal that invoked it, so its exit
+output remains in that terminal.
 
 Requirements: macOS 14 or later, Swift 6 or later, and a local POSIX shell.
 

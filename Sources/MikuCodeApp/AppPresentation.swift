@@ -134,6 +134,87 @@ struct PresentationLayoutMetrics: Equatable {
     let mikuFrame: CGRect
 }
 
+enum TerminalBubbleResizeEdge: CaseIterable {
+    case top
+    case topRight
+    case right
+    case bottomRight
+    case bottom
+    case bottomLeft
+    case left
+    case topLeft
+
+    var adjustsLeft: Bool {
+        self == .left || self == .topLeft || self == .bottomLeft
+    }
+
+    var adjustsRight: Bool {
+        self == .right || self == .topRight || self == .bottomRight
+    }
+
+    var adjustsTop: Bool {
+        self == .top || self == .topLeft || self == .topRight
+    }
+
+    var adjustsBottom: Bool {
+        self == .bottom || self == .bottomLeft || self == .bottomRight
+    }
+}
+
+struct TerminalBubbleResizeBounds: Equatable {
+    let frame: CGRect
+    let minimumSize: CGSize
+}
+
+enum TerminalBubbleLayout {
+    static func resizeBounds(in size: CGSize) -> TerminalBubbleResizeBounds {
+        let inset = MikuVisualTokens.space6
+        let width = max(1, size.width)
+        let height = max(1, size.height)
+        let minimumMikuRail = max(120, width * 0.10)
+        let frame = CGRect(
+            x: inset,
+            y: inset,
+            width: max(1, width - inset - minimumMikuRail),
+            height: max(1, height - inset * 2)
+        )
+        let minimumSize = CGSize(
+            width: min(frame.width, max(480, width * 0.42)),
+            height: min(frame.height, max(320, height * 0.42))
+        )
+        return TerminalBubbleResizeBounds(frame: frame, minimumSize: minimumSize)
+    }
+
+    static func resized(
+        _ frame: CGRect,
+        by translation: CGSize,
+        edge: TerminalBubbleResizeEdge,
+        within bounds: TerminalBubbleResizeBounds
+    ) -> CGRect {
+        let minimumWidth = bounds.minimumSize.width
+        let minimumHeight = bounds.minimumSize.height
+        var minX = frame.minX
+        var maxX = frame.maxX
+        var minY = frame.minY
+        var maxY = frame.maxY
+
+        if edge.adjustsLeft {
+            minX = min(maxX - minimumWidth, max(bounds.frame.minX, minX + translation.width))
+        }
+        if edge.adjustsRight {
+            maxX = max(minX + minimumWidth, min(bounds.frame.maxX, maxX + translation.width))
+        }
+        if edge.adjustsTop {
+            minY = min(maxY - minimumHeight, max(bounds.frame.minY, minY + translation.height))
+        }
+        if edge.adjustsBottom {
+            maxY = max(minY + minimumHeight, min(bounds.frame.maxY, maxY + translation.height))
+        }
+
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    }
+}
+
 enum DisplayFrameSelector {
     static func frame(containing point: CGPoint, in frames: [CGRect]) -> CGRect? {
         frames.first(where: { $0.contains(point) })
@@ -152,15 +233,7 @@ enum PresentationLayout {
             width: terminalSize.width,
             height: terminalSize.height
         )
-        let mikuMaxX = width - MikuVisualTokens.space4
-        let mikuMinX = terminalFrame.maxX - MikuVisualTokens.space4
-        let mikuHeight = terminalFrame.height * 0.92
-        let mikuFrame = CGRect(
-            x: mikuMinX,
-            y: (height - mikuHeight) / 2,
-            width: max(1, mikuMaxX - mikuMinX),
-            height: mikuHeight
-        )
+        let mikuFrame = mikuFrame(for: terminalFrame, in: size)
         let idleSize = CGSize(width: 220, height: 360)
         let idleEntryFrame = CGRect(
             x: width - MikuVisualTokens.space6 - idleSize.width,
@@ -172,6 +245,20 @@ enum PresentationLayout {
             idleEntryFrame: idleEntryFrame,
             terminalFrame: terminalFrame,
             mikuFrame: mikuFrame
+        )
+    }
+
+    static func mikuFrame(for terminalFrame: CGRect, in size: CGSize) -> CGRect {
+        let width = max(1, size.width)
+        let height = max(1, size.height)
+        let mikuMaxX = width - MikuVisualTokens.space4
+        let mikuMinX = terminalFrame.maxX - MikuVisualTokens.space4
+        let mikuHeight = terminalFrame.height * 0.92
+        return CGRect(
+            x: mikuMinX,
+            y: (height - mikuHeight) / 2,
+            width: max(1, mikuMaxX - mikuMinX),
+            height: mikuHeight
         )
     }
 }
@@ -190,6 +277,7 @@ enum MikuVisualTokens {
     static let idleWalkDuration = 4.6
     static let idleTurnDuration = 0.38
     static let pressDuration = 0.12
+    static let terminalResizeHitSize: CGFloat = 12
 
     static let activeVeil = Color.black.opacity(0.22)
     static let bubbleTop = Color(red: 0.060, green: 0.067, blue: 0.075).opacity(0.98)

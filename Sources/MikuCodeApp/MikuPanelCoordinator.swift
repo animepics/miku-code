@@ -76,6 +76,21 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
         updateIdleInteractiveRegion()
     }
 
+    func revealFromDock() {
+        guard presentation.state == .idle else {
+            panel.makeKeyAndOrderFront(nil)
+            return
+        }
+        panel.level = .floating
+        panel.orderFrontRegardless()
+    }
+
+    func returnIdleToDesktop() {
+        guard presentation.state == .idle else { return }
+        panel.level = Self.desktopCompanionLevel
+        panel.orderFrontRegardless()
+    }
+
     func shutdown() {
         _ = presentation.requestClose()
     }

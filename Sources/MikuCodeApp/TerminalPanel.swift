@@ -1,9 +1,12 @@
+import AppKit
 import SwiftUI
 
 struct TerminalPanel: View {
     @ObservedObject var session: TerminalSessionModel
     let focusRequestID: Int
     let onClose: () -> Void
+    let onResize: (TerminalBubbleResizeEdge, CGSize) -> Void
+    let onResizeEnded: () -> Void
     let rendererPolicy: TerminalRendererPolicy
 
     @State private var pageIndex = 0
@@ -14,11 +17,15 @@ struct TerminalPanel: View {
         session: TerminalSessionModel,
         focusRequestID: Int,
         onClose: @escaping () -> Void,
+        onResize: @escaping (TerminalBubbleResizeEdge, CGSize) -> Void,
+        onResizeEnded: @escaping () -> Void,
         rendererPolicy: TerminalRendererPolicy = .automatic
     ) {
         self.session = session
         self.focusRequestID = focusRequestID
         self.onClose = onClose
+        self.onResize = onResize
+        self.onResizeEnded = onResizeEnded
         self.rendererPolicy = rendererPolicy
     }
 
@@ -66,6 +73,9 @@ struct TerminalPanel: View {
             SpeechBubbleShape()
                 .stroke(MikuVisualTokens.bubbleRim, lineWidth: 1)
         }
+        .overlay {
+            TerminalResizeHandles(onResize: onResize, onResizeEnded: onResizeEnded)
+        }
         .shadow(
             color: MikuVisualTokens.mikuTealDeep.opacity(0.24),
             radius: MikuVisualTokens.space6,
@@ -112,6 +122,110 @@ struct TerminalPanel: View {
     }
 }
 
+private struct TerminalResizeHandles: View {
+    let onResize: (TerminalBubbleResizeEdge, CGSize) -> Void
+    let onResizeEnded: () -> Void
+
+    var body: some View {
+        ZStack {
+            handle(.top)
+                .frame(height: MikuVisualTokens.terminalResizeHitSize)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            handle(.bottom)
+                .frame(height: MikuVisualTokens.terminalResizeHitSize)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            handle(.left)
+                .frame(width: MikuVisualTokens.terminalResizeHitSize)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            handle(.right)
+                .frame(width: MikuVisualTokens.terminalResizeHitSize)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+            handle(.topLeft)
+                .frame(
+                    width: MikuVisualTokens.terminalResizeHitSize * 2,
+                    height: MikuVisualTokens.terminalResizeHitSize * 2
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            handle(.topRight)
+                .frame(
+                    width: MikuVisualTokens.terminalResizeHitSize * 2,
+                    height: MikuVisualTokens.terminalResizeHitSize * 2
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            handle(.bottomLeft)
+                .frame(
+                    width: MikuVisualTokens.terminalResizeHitSize * 2,
+                    height: MikuVisualTokens.terminalResizeHitSize * 2
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            handle(.bottomRight)
+                .frame(
+                    width: MikuVisualTokens.terminalResizeHitSize * 2,
+                    height: MikuVisualTokens.terminalResizeHitSize * 2
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func handle(_ edge: TerminalBubbleResizeEdge) -> some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { onResize(edge, $0.translation) }
+                    .onEnded { _ in onResizeEnded() }
+            )
+            .onHover { isHovering in
+                guard isHovering else {
+                    NSCursor.arrow.set()
+                    return
+                }
+                cursor(for: edge).set()
+            }
+    }
+
+    private func cursor(for edge: TerminalBubbleResizeEdge) -> NSCursor {
+        switch edge {
+        case .left, .right:
+            .resizeLeftRight
+        case .top, .bottom:
+            .resizeUpDown
+        case .topLeft, .bottomRight:
+            TerminalResizeCursor.northwestSoutheast()
+        case .topRight, .bottomLeft:
+            TerminalResizeCursor.northeastSouthwest()
+        }
+    }
+}
+
+private enum TerminalResizeCursor {
+    static func northwestSoutheast() -> NSCursor {
+        make(symbol: "arrow.up.left.and.arrow.down.right")
+    }
+
+    static func northeastSouthwest() -> NSCursor {
+        make(symbol: "arrow.up.right.and.arrow.down.left")
+    }
+
+    private static func make(symbol: String) -> NSCursor {
+        let configuration = NSImage.SymbolConfiguration(
+            pointSize: 16,
+            weight: .semibold
+        )
+        guard let image = NSImage(
+            systemSymbolName: symbol,
+            accessibilityDescription: "Resize terminal"
+        )?.withSymbolConfiguration(configuration) else {
+            return .arrow
+        }
+        return NSCursor(
+            image: image,
+            hotSpot: NSPoint(x: image.size.width / 2, y: image.size.height / 2)
+        )
+    }
+}
+
 private struct TerminalHeader: View {
     let isRunning: Bool
     let onClose: () -> Void
@@ -143,7 +257,7 @@ private struct TerminalHeader: View {
             .buttonStyle(.plain)
             .foregroundStyle(MikuVisualTokens.terminalText)
             .background(Circle().fill(MikuVisualTokens.agentControl))
-            .accessibilityLabel("Close terminal")
+            .accessibilityLabel("Return Miku to desktop")
         }
         .padding(.leading, MikuVisualTokens.space6)
         .padding(.trailing, MikuVisualTokens.space8 + MikuVisualTokens.space4)

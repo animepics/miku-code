@@ -79,6 +79,46 @@ final class PresentationStoreTests: XCTestCase {
 }
 
 final class PresentationLayoutTests: XCTestCase {
+    func testBubbleResizeKeepsFrameOnScreenAndLeavesMikuRail() {
+        let size = CGSize(width: 1_440, height: 900)
+        let initial = PresentationLayout.metrics(in: size).terminalFrame
+        let bounds = TerminalBubbleLayout.resizeBounds(in: size)
+
+        for edge in TerminalBubbleResizeEdge.allCases {
+            let resized = TerminalBubbleLayout.resized(
+                initial,
+                by: CGSize(width: 9_999, height: 9_999),
+                edge: edge,
+                within: bounds
+            )
+            XCTAssertTrue(bounds.frame.contains(resized), "\\(edge) escaped the display bounds")
+            XCTAssertGreaterThanOrEqual(resized.width, bounds.minimumSize.width)
+            XCTAssertGreaterThanOrEqual(resized.height, bounds.minimumSize.height)
+        }
+
+        let larger = TerminalBubbleLayout.resized(
+            initial,
+            by: CGSize(width: 600, height: 600),
+            edge: .bottomRight,
+            within: bounds
+        )
+
+        XCTAssertEqual(larger.minX, initial.minX)
+        XCTAssertEqual(larger.maxX, bounds.frame.maxX)
+        XCTAssertEqual(larger.maxY, bounds.frame.maxY)
+        XCTAssertGreaterThanOrEqual(size.width - larger.maxX, size.width * 0.10)
+
+        let smaller = TerminalBubbleLayout.resized(
+            initial,
+            by: CGSize(width: 9_999, height: 9_999),
+            edge: .topLeft,
+            within: bounds
+        )
+
+        XCTAssertEqual(smaller.size, bounds.minimumSize)
+        XCTAssertTrue(bounds.frame.contains(smaller))
+    }
+
     func testSelectsTheDisplayContainingThePointerInsteadOfArbitraryMainDisplay() {
         let builtIn = CGRect(x: 0, y: 0, width: 1_728, height: 1_117)
         let external = CGRect(x: 1_728, y: -152, width: 1_920, height: 1_080)

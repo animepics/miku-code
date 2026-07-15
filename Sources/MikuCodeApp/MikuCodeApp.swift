@@ -22,10 +22,21 @@ final class MikuApplicationDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         coordinator = MikuPanelCoordinator(screenFrame: currentDisplayFrame())
+        DispatchQueue.main.async {
+            NSApplication.shared.activate(ignoringOtherApps: true)
+        }
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
         coordinator?.updateDisplayFrame(currentDisplayFrame())
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        coordinator?.revealFromDock()
+    }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        coordinator?.returnIdleToDesktop()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -49,22 +60,29 @@ struct MikuRootView: View {
     @ObservedObject var presentation: AppPresentationStore
     @ObservedObject var terminalSession: TerminalSessionModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var resizedTerminalFrame: CGRect?
+    @State private var resizeOrigin: CGRect?
 
     let onOpen: () -> Void
     let onOpeningComplete: () -> Void
     let onClose: () -> Void
     let onClosingComplete: () -> Void
+    var terminalFrameOverride: CGRect? = nil
     var terminalRendererPolicy: TerminalRendererPolicy = .automatic
 
     var body: some View {
         GeometryReader { geometry in
             let metrics = PresentationLayout.metrics(in: geometry.size)
+            let terminalFrame = resizedTerminalFrame ?? terminalFrameOverride ?? metrics.terminalFrame
             ZStack(alignment: .topLeading) {
                 if presentation.state == .idle {
                     idleEntry(frame: metrics.idleEntryFrame)
                         .transition(reduceMotion ? .identity : .opacity)
                 } else {
-                    activeSurface(metrics: metrics)
+                    activeSurface(
+                        terminalFrame: terminalFrame,
+                        displaySize: geometry.size
+                    )
                         .opacity(presentation.state == .closing ? 0 : 1)
                         .scaleEffect(
                             presentation.state == .closing ? 0.985 : 1,
@@ -94,35 +112,61 @@ struct MikuRootView: View {
             .position(x: frame.midX, y: frame.midY)
     }
 
-    private func activeSurface(metrics: PresentationLayoutMetrics) -> some View {
-        ZStack(alignment: .topLeading) {
+    private func activeSurface(terminalFrame: CGRect, displaySize: CGSize) -> some View {
+        let mikuFrame = PresentationLayout.mikuFrame(for: terminalFrame, in: displaySize)
+        return ZStack(alignment: .topLeading) {
             MikuVisualTokens.activeVeil
                 .accessibilityHidden(true)
             TerminalPanel(
                 session: terminalSession,
                 focusRequestID: presentation.focusRequestID,
                 onClose: onClose,
+                onResize: { edge, translation in
+                    resizeTerminal(
+                        edge: edge,
+                        translation: translation,
+                        displaySize: displaySize
+                    )
+                },
+                onResizeEnded: { resizeOrigin = nil },
                 rendererPolicy: terminalRendererPolicy
             )
             .frame(
-                width: metrics.terminalFrame.width,
-                height: metrics.terminalFrame.height
+                width: terminalFrame.width,
+                height: terminalFrame.height
             )
             .position(
-                x: metrics.terminalFrame.midX,
-                y: metrics.terminalFrame.midY
+                x: terminalFrame.midX,
+                y: terminalFrame.midY
             )
             Button(action: onClose) {
                 MikuCompanion(scale: .active)
             }
             .buttonStyle(.plain)
-                .frame(width: metrics.mikuFrame.width, height: metrics.mikuFrame.height)
-                .position(x: metrics.mikuFrame.midX, y: metrics.mikuFrame.midY)
+                .frame(width: mikuFrame.width, height: mikuFrame.height)
+                .position(x: mikuFrame.midX, y: mikuFrame.midY)
                 .accessibilityLabel("Close terminal")
                 .accessibilityHint("Return MikuCode to the desktop")
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("MikuCode terminal")
+    }
+
+    private func resizeTerminal(
+        edge: TerminalBubbleResizeEdge,
+        translation: CGSize,
+        displaySize: CGSize
+    ) {
+        let origin = resizeOrigin ?? resizedTerminalFrame ?? PresentationLayout.metrics(in: displaySize).terminalFrame
+        if resizeOrigin == nil {
+            resizeOrigin = origin
+        }
+        resizedTerminalFrame = TerminalBubbleLayout.resized(
+            origin,
+            by: translation,
+            edge: edge,
+            within: TerminalBubbleLayout.resizeBounds(in: displaySize)
+        )
     }
 
     private var stateAnimation: Animation? {

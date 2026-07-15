@@ -5,6 +5,9 @@ clickable idle overlay and a focused terminal surface. The panel is never
 replaced, and the app never creates a second window or a system fullscreen
 space.
 
+The distributable surface is `MikuCode.app`, launched directly from Finder or
+the Dock. Development `swift run` output is not part of the product UI.
+
 ## State contract
 
 | State | Surface | PTY |
@@ -23,15 +26,22 @@ use the close transition and return to `idle`.
   the Miku rail is right-aligned and occupies the remaining region.
 - The idle panel is fully transparent, shadowless, and passes pointer events
   through outside its documented 220 × 360 point lower-right Miku region.
+- Idle Miku normally sits at the desktop layer so ordinary windows can cover
+  her. Selecting MikuCode in the Dock temporarily promotes that companion above
+  open windows; it returns to the desktop layer when the app loses focus.
 - Hover shifts Miku's focus toward the user and reveals a small speech-bubble
   terminal affordance. Her artwork switches to a direct, attentive gaze.
   Clicking either Miku herself or that bubble begins the terminal transition.
 - In terminal state, the bubble header contains `miku-code` and one close
-  control. Clicking it or expanded Miku closes the terminal and returns to idle.
+  control. Clicking it or expanded Miku stops the terminal and returns the same
+  running app to its small idle desktop companion; it never quits MikuCode.
 - The terminal header is an agent-workspace cue, not a toolbar: it contains the
   app name, the actual PTY state, and one close control. There are no traffic
   lights, provider selectors, text fields, paging/search controls, or permanent
   Clear, Interrupt, or Send buttons.
+- The speech bubble resizes directly from its edges and corners. Its frame stays
+  inside a 24-point display inset and preserves a minimum right-side Miku rail;
+  native directional cursors expose the otherwise unobtrusive resize targets.
 - Terminal output remains selectable through AppKit accessibility text even
   when Metal renders the visible glyphs.
 

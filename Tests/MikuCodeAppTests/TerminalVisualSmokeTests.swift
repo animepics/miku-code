@@ -5,6 +5,48 @@ import XCTest
 
 @MainActor
 final class TerminalVisualSmokeTests: XCTestCase {
+    func testResizedTerminalBubbleRendersWithinBounds() throws {
+        let displaySize = CGSize(width: 1_440, height: 900)
+        let defaultFrame = PresentationLayout.metrics(in: displaySize).terminalFrame
+        let frame = TerminalBubbleLayout.resized(
+            defaultFrame,
+            by: CGSize(width: 160, height: 120),
+            edge: .bottomRight,
+            within: TerminalBubbleLayout.resizeBounds(in: displaySize)
+        )
+        let session = TerminalSessionModel(
+            persistence: TerminalSessionPersistence(url: nil),
+            shell: "/bin/sh"
+        )
+        let presentation = AppPresentationStore(terminalLifecycle: session)
+        _ = presentation.requestOpen()
+        _ = presentation.finishOpening()
+        defer { session.stop() }
+        let bitmap = try render(
+            root(
+                presentation: presentation,
+                session: session,
+                terminalFrameOverride: frame
+            ),
+            size: displaySize
+        )
+
+        XCTAssertEqual(bitmap.pixelsWide, Int(displaySize.width))
+        XCTAssertEqual(bitmap.pixelsHigh, Int(displaySize.height))
+        XCTAssertGreaterThan(nontransparentSampleRatio(in: bitmap), 0.90)
+
+        if let captureDirectory = ProcessInfo.processInfo.environment["MIKUCODE_CAPTURE_DIR"] {
+            let directory = URL(fileURLWithPath: captureDirectory, isDirectory: true)
+            try FileManager.default.createDirectory(
+                at: directory,
+                withIntermediateDirectories: true
+            )
+            try pngData(from: bitmap).write(
+                to: directory.appendingPathComponent("resized-terminal.png")
+            )
+        }
+    }
+
     func testIdleOverlayAndActiveTerminalRenderAtDisplaySize() async throws {
         let size = CGSize(width: 1_280, height: 800)
         let session = TerminalSessionModel(
@@ -24,9 +66,10 @@ final class TerminalVisualSmokeTests: XCTestCase {
         _ = presentation.finishOpening()
         defer { session.stop() }
         XCTAssertTrue(session.isRunning)
-        session.submit("printf 'miku terminal ready\\n'")
+        let terminalMessage = "miku terminal ready — 한글 日本語 中文"
+        session.submit("printf 'miku terminal ready — 한글 日本語 中文\\n'")
         try await waitUntil {
-            session.snapshot.plainText.contains("miku terminal ready")
+            session.snapshot.plainText.contains(terminalMessage)
         }
         let terminalBitmap = try render(
             root(presentation: presentation, session: session),
@@ -34,7 +77,7 @@ final class TerminalVisualSmokeTests: XCTestCase {
         )
 
         XCTAssertGreaterThan(nontransparentSampleRatio(in: terminalBitmap), 0.90)
-        XCTAssertTrue(session.snapshot.plainText.contains("miku terminal ready"))
+        XCTAssertTrue(session.snapshot.plainText.contains(terminalMessage))
 
         if let captureDirectory = ProcessInfo.processInfo.environment["MIKUCODE_CAPTURE_DIR"] {
             let directory = URL(fileURLWithPath: captureDirectory, isDirectory: true)
@@ -53,7 +96,8 @@ final class TerminalVisualSmokeTests: XCTestCase {
 
     private func root(
         presentation: AppPresentationStore,
-        session: TerminalSessionModel
+        session: TerminalSessionModel,
+        terminalFrameOverride: CGRect? = nil
     ) -> some View {
         MikuRootView(
             presentation: presentation,
@@ -62,6 +106,7 @@ final class TerminalVisualSmokeTests: XCTestCase {
             onOpeningComplete: { },
             onClose: { },
             onClosingComplete: { },
+            terminalFrameOverride: terminalFrameOverride,
             terminalRendererPolicy: .appKitFallback
         )
     }

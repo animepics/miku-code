@@ -55,6 +55,55 @@ final class AppShellPolicyTests: XCTestCase {
         XCTAssertTrue(root.hitTest(CGPoint(x: 200, y: 200)) === hostedContent)
     }
 
+    func testDockRevealPromotesOnlyIdleMikuUntilTheAppLosesFocus() {
+        let coordinator = MikuPanelCoordinator(
+            screenFrame: CGRect(x: 0, y: 0, width: 1_280, height: 800),
+            terminalSession: TerminalSessionModel(
+                persistence: TerminalSessionPersistence(url: nil),
+                shell: "/bin/sh"
+            ),
+            ordersFront: false
+        )
+
+        coordinator.revealFromDock()
+        XCTAssertEqual(coordinator.panel.level, .floating)
+
+        coordinator.returnIdleToDesktop()
+        XCTAssertGreaterThan(
+            coordinator.panel.level.rawValue,
+            Int(CGWindowLevelForKey(.desktopIconWindow))
+        )
+        XCTAssertLessThan(coordinator.panel.level.rawValue, NSWindow.Level.normal.rawValue)
+    }
+
+    func testClosingExpandedTerminalReturnsToTheSameSmallIdleCompanion() {
+        let session = TerminalSessionModel(
+            persistence: TerminalSessionPersistence(url: nil),
+            shell: "/bin/sh"
+        )
+        let coordinator = MikuPanelCoordinator(
+            screenFrame: CGRect(x: 0, y: 0, width: 1_280, height: 800),
+            terminalSession: session,
+            ordersFront: false
+        )
+        let panel = coordinator.panel
+
+        coordinator.requestOpen()
+        coordinator.completeOpening()
+        XCTAssertTrue(session.isRunning)
+
+        coordinator.requestClose()
+        coordinator.completeClosing()
+
+        XCTAssertTrue(panel === coordinator.panel)
+        XCTAssertFalse(session.isRunning)
+        XCTAssertTrue(panel.styleMask.contains(.nonactivatingPanel))
+        XCTAssertGreaterThan(
+            panel.level.rawValue,
+            Int(CGWindowLevelForKey(.desktopIconWindow))
+        )
+    }
+
     func testClickingVisibleMikuCharacterOpensTheTerminalPanel() throws {
         let session = TerminalSessionModel(
             persistence: TerminalSessionPersistence(url: nil),
