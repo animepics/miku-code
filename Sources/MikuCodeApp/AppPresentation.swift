@@ -274,8 +274,6 @@ enum MikuVisualTokens {
     static let openingDuration = 0.24
     static let closingDuration = 0.18
     static let idleFloatDuration = 1.8
-    static let idleWalkDuration = 4.6
-    static let idleTurnDuration = 0.38
     static let pressDuration = 0.12
     static let terminalResizeHitSize: CGFloat = 12
 

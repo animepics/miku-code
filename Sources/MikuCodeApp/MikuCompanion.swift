@@ -1,14 +1,22 @@
 import AppKit
-import Combine
 import SwiftUI
 
 @MainActor
 struct MikuEntryButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
     let action: () -> Void
 
     var body: some View {
-        VStack(spacing: MikuVisualTokens.space2) {
+        ZStack(alignment: .topTrailing) {
+            Button(action: openTerminal) {
+                MikuCompanion(scale: .idle, looksAtUser: isHovering)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .buttonStyle(.plain)
+            .contentShape(Rectangle())
+            .accessibilityLabel("Open MikuCode terminal")
+
             if isHovering {
                 Button(action: openTerminal) {
                     Image(systemName: "chevron.right")
@@ -24,21 +32,22 @@ struct MikuEntryButton: View {
                         }
                 }
                 .buttonStyle(.plain)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .offset(x: 4, y: -4)
+                .transition(
+                    reduceMotion
+                        ? .identity
+                        : .move(edge: .bottom).combined(with: .opacity)
+                )
                 .accessibilityLabel("Open terminal")
             }
-
-            Button(action: openTerminal) {
-                MikuCompanion(scale: .idle, looksAtUser: isHovering)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .buttonStyle(.plain)
-            .contentShape(Rectangle())
-            .accessibilityLabel("Open MikuCode terminal")
         }
         .padding(MikuVisualTokens.space2)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onHover { hovering in
+            guard !reduceMotion else {
+                isHovering = hovering
+                return
+            }
             withAnimation(.easeOut(duration: MikuVisualTokens.pressDuration)) {
                 isHovering = hovering
             }
@@ -62,7 +71,6 @@ struct MikuCompanion: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isFloating = false
-    @State private var isWalkingRight = false
     let scale: Scale
     let looksAtUser: Bool
 
@@ -85,44 +93,29 @@ struct MikuCompanion: View {
                 .resizable()
                 .interpolation(.high)
                 .scaledToFit()
-                .scaleEffect(scale == .idle ? 1.06 : 1)
+                .scaleEffect(scale == .idle ? 1.16 : 1)
                 .scaleEffect(looksAtUser ? 1.035 : 1)
                 .saturation(looksAtUser ? 1.08 : 0.98)
                 .brightness(looksAtUser ? 0.025 : 0)
-                .offset(x: walkingOffset, y: floatingOffset)
+                .offset(y: floatingOffset)
                 .shadow(
                     color: MikuVisualTokens.mikuTeal.opacity(scale == .idle ? 0.14 : 0.10),
                     radius: scale == .idle ? 12 : 18
                 )
-                .animation(.easeInOut(duration: 0.22), value: looksAtUser)
-                .animation(.easeInOut(duration: 0.22), value: isWalkingRight)
+                .animation(
+                    reduceMotion ? nil : .easeInOut(duration: 0.22),
+                    value: looksAtUser
+                )
                 .onAppear { updateMotion() }
                 .onChange(of: reduceMotion) { _, _ in updateMotion() }
-                .onReceive(
-                    Timer.publish(
-                        every: MikuVisualTokens.idleWalkDuration,
-                        on: .main,
-                        in: .common
-                    ).autoconnect()
-                ) { _ in
-                    guard scale == .idle, !looksAtUser, !reduceMotion else { return }
-                    withAnimation(.easeInOut(duration: MikuVisualTokens.idleTurnDuration)) {
-                        isWalkingRight.toggle()
-                    }
-                }
         }
     }
 
     private var currentArtwork: NSImage {
-        if looksAtUser || scale == .active {
+        if scale == .active {
             return MikuArtwork.focus
         }
-        return isWalkingRight ? MikuArtwork.walkRight : MikuArtwork.walkLeft
-    }
-
-    private var walkingOffset: CGFloat {
-        guard scale == .idle, !looksAtUser, !reduceMotion else { return 0 }
-        return isWalkingRight ? 30 : -30
+        return MikuArtwork.idle
     }
 
     private var floatingOffset: CGFloat {
@@ -133,13 +126,7 @@ struct MikuCompanion: View {
     private func updateMotion() {
         guard scale == .idle, !reduceMotion else {
             isFloating = false
-            isWalkingRight = false
             return
-        }
-        withAnimation(
-            .easeInOut(duration: MikuVisualTokens.idleTurnDuration)
-        ) {
-            isWalkingRight = true
         }
         withAnimation(
             .easeInOut(duration: MikuVisualTokens.idleFloatDuration)
@@ -153,8 +140,7 @@ struct MikuCompanion: View {
 @MainActor
 enum MikuArtwork {
     static let appIcon = image(named: "MikuCodeIcon")
-    static let walkLeft = image(named: "MikuWalkLeft")
-    static let walkRight = image(named: "MikuWalkRight")
+    static let idle = image(named: "MikuIdle")
     static let focus = image(named: "MikuFocus")
 
     private static func image(named name: String) -> NSImage {
