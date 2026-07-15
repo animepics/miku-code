@@ -59,6 +59,7 @@ final class PTYProcess: @unchecked Sendable {
         var environment = ProcessInfo.processInfo.environment
         environment["TERM"] = "xterm-256color"
         environment["COLORTERM"] = environment["COLORTERM"] ?? "truecolor"
+        environment["TERM_PROGRAM"] = "MikuCode"
         var environmentPointers = environment
             .map { strdup("\($0.key)=\($0.value)") }
         guard !environmentPointers.contains(where: { $0 == nil }) else {

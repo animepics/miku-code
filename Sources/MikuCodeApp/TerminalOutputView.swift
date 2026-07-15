@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SelectableTerminalOutput: NSViewRepresentable {
     let page: TerminalPageSlice
+    let cursor: TerminalCursor?
     let focusRequestID: Int
     let rendererPolicy: TerminalRendererPolicy
     let onPageUp: () -> Void
@@ -35,7 +36,8 @@ struct SelectableTerminalOutput: NSViewRepresentable {
                 page: page,
                 searchResults: TerminalSearchResults(lines: page.lines, query: ""),
                 activeMatchIndex: nil
-            )
+            ),
+            cursor: cursor
         )
         host.requestTerminalFocus(requestID: focusRequestID)
     }
@@ -50,6 +52,7 @@ enum TerminalRendererPolicy {
 final class TerminalOutputHostView: NSView {
     private let textView = TerminalOutputTextView()
     private let scrollView = NSScrollView()
+    private let cursorView = TerminalCursorView()
     private var renderer: (any TerminalOutputRendering)?
     private var lastAttributedText: NSAttributedString?
     private var pendingFocusRequestID = 0
@@ -88,11 +91,16 @@ final class TerminalOutputHostView: NSView {
         renderer?.view.frame = bounds
         scrollView.frame = bounds
         textView.frame = bounds
+        cursorView.frame = bounds
         renderCurrentText()
 
-        let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-        let columns = max(20, Int((bounds.width - 16) / max(1, font.maximumAdvancement.width)))
-        let rows = max(5, Int((bounds.height - 14) / max(1, font.boundingRectForFont.height)))
+        let font = NSFont.monospacedSystemFont(ofSize: MikuVisualTokens.terminalFontSize, weight: .regular)
+        cursorView.update(
+            cellSize: CGSize(width: font.maximumAdvancement.width, height: MikuVisualTokens.terminalCellLineHeight),
+            padding: CGSize(width: MikuVisualTokens.terminalPaddingX, height: MikuVisualTokens.terminalPaddingY)
+        )
+        let columns = max(20, Int((bounds.width - MikuVisualTokens.terminalPaddingX * 2) / max(1, font.maximumAdvancement.width)))
+        let rows = max(5, Int((bounds.height - MikuVisualTokens.terminalPaddingY * 2) / MikuVisualTokens.terminalCellLineHeight))
         onResize?(columns, rows)
     }
 
@@ -108,13 +116,22 @@ final class TerminalOutputHostView: NSView {
         }
     }
 
+    override var acceptsFirstResponder: Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        _ = focusTerminal()
+        super.mouseDown(with: event)
+    }
+
     var hasDirectTerminalFocus: Bool {
         window?.firstResponder === textView
     }
 
     @discardableResult
     func focusTerminal() -> Bool {
-        window?.makeFirstResponder(textView) ?? false
+        guard let window else { return false }
+        window.makeKeyAndOrderFront(nil)
+        return window.makeFirstResponder(textView)
     }
 
     func requestTerminalFocus(requestID: Int) {
@@ -125,7 +142,8 @@ final class TerminalOutputHostView: NSView {
         }
     }
 
-    func update(attributedText: NSAttributedString) {
+    func update(attributedText: NSAttributedString, cursor: TerminalCursor? = nil) {
+        cursorView.update(cursor: cursor)
         guard !(lastAttributedText?.isEqual(to: attributedText) ?? false) else { return }
         let storedText = NSAttributedString(attributedString: attributedText)
         lastAttributedText = storedText
@@ -157,6 +175,7 @@ final class TerminalOutputHostView: NSView {
         scrollView.hasHorizontalScroller = false
         scrollView.documentView = textView
         addSubview(scrollView)
+        addSubview(cursorView)
         textView.configureForTerminalOutput()
     }
 

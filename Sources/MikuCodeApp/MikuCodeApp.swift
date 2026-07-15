@@ -121,6 +121,7 @@ struct MikuRootView: View {
             TerminalPanel(
                 session: terminalSession,
                 focusRequestID: presentation.focusRequestID,
+                onFocus: presentation.requestTerminalFocus,
                 onClose: onClose,
                 onResize: { edge, translation in
                     resizeTerminal(

@@ -1,5 +1,12 @@
 import Foundation
 
+struct TerminalCursor: Equatable, Sendable {
+    let line: Int
+    let column: Int
+
+    static let zero = TerminalCursor(line: 0, column: 0)
+}
+
 enum TerminalColor: Codable, Equatable, Sendable {
     case ansi(Int)
     case rgb(UInt8, UInt8, UInt8)

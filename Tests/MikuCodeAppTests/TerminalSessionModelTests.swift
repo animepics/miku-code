@@ -4,6 +4,19 @@ import XCTest
 
 @MainActor
 final class TerminalSessionModelTests: XCTestCase {
+    func testFirstSessionStartsWithMikuCodeWelcomeBanner() {
+        let session = TerminalSessionModel(
+            persistence: TerminalSessionPersistence(url: nil),
+            shell: "/bin/sh"
+        )
+
+        session.start()
+        defer { session.stop() }
+
+        XCTAssertTrue(session.snapshot.plainText.contains("███╗   ███╗"))
+        XCTAssertTrue(session.snapshot.plainText.contains("██████╗ ██████╗"))
+    }
+
     func testSessionForwardsNonEmptyRawInputToPTY() async throws {
         let marker = "__MIKU_RAW_INPUT_OK__"
         let session = TerminalSessionModel()

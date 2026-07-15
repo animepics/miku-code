@@ -124,10 +124,10 @@ final class TerminalMetalRenderer: NSObject, TerminalOutputRendering, MTKViewDel
         NSGraphicsContext.current = graphicsContext
         attributedText.draw(
             with: NSRect(
-                x: 8,
-                y: 7,
-                width: max(0, viewportSize.width - 16),
-                height: max(0, viewportSize.height - 14)
+                x: MikuVisualTokens.terminalPaddingX,
+                y: MikuVisualTokens.terminalPaddingY,
+                width: max(0, viewportSize.width - MikuVisualTokens.terminalPaddingX * 2),
+                height: max(0, viewportSize.height - MikuVisualTokens.terminalPaddingY * 2)
             ),
             options: [.usesLineFragmentOrigin, .usesFontLeading]
         )
