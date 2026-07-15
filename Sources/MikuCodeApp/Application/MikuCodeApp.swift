@@ -18,17 +18,30 @@ enum MikuCodeApp {
 
 @MainActor
 final class MikuApplicationDelegate: NSObject, NSApplicationDelegate {
-    private var coordinator: MikuPanelCoordinator?
+    private let displayFrameProvider: @MainActor () -> CGRect
+    private let coordinatorFactory: @MainActor (CGRect) -> MikuPanelCoordinator
+    private(set) var coordinator: MikuPanelCoordinator?
+
+    init(
+        displayFrameProvider: @escaping @MainActor () -> CGRect = MikuApplicationDelegate.currentDisplayFrame,
+        coordinatorFactory: @escaping @MainActor (CGRect) -> MikuPanelCoordinator = {
+            MikuPanelCoordinator(screenFrame: $0)
+        }
+    ) {
+        self.displayFrameProvider = displayFrameProvider
+        self.coordinatorFactory = coordinatorFactory
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        coordinator = MikuPanelCoordinator(screenFrame: currentDisplayFrame())
+        coordinator = coordinatorFactory(displayFrameProvider())
+        coordinator?.revealFromDock()
         DispatchQueue.main.async {
             NSApplication.shared.activate(ignoringOtherApps: true)
         }
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
-        coordinator?.updateDisplayFrame(currentDisplayFrame())
+        coordinator?.updateDisplayFrame(displayFrameProvider())
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -47,7 +60,7 @@ final class MikuApplicationDelegate: NSObject, NSApplicationDelegate {
         coordinator?.shutdown()
     }
 
-    private func currentDisplayFrame() -> CGRect {
+    private static func currentDisplayFrame() -> CGRect {
         DisplayFrameSelector.frame(
             containing: NSEvent.mouseLocation,
             in: NSScreen.screens.map(\.frame)

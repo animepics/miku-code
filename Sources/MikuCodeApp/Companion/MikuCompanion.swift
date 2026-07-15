@@ -9,7 +9,7 @@ struct MikuEntryButton: View {
     let action: () -> Void
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
+        ZStack(alignment: .top) {
             Button(action: openTerminal) {
                 MikuCompanion(scale: .idle, looksAtUser: isHovering)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -20,11 +20,11 @@ struct MikuEntryButton: View {
 
             if isHovering {
                 Button(action: openTerminal) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
-                        .foregroundStyle(Color.black.opacity(0.78))
-                        .frame(width: 34, height: 34)
-                        .background(MiniTerminalBubbleShape().fill(MikuVisualTokens.mikuTeal))
+                    Image(systemName: "terminal")
+                        .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(MikuVisualTokens.terminalText)
+                        .frame(width: 58, height: 42)
+                        .background(MiniTerminalBubbleShape().fill(MikuVisualTokens.bubbleTop))
                         .overlay {
                             MiniTerminalBubbleShape().stroke(
                                 MikuVisualTokens.mikuTeal.opacity(0.95),
@@ -33,7 +33,7 @@ struct MikuEntryButton: View {
                         }
                 }
                 .buttonStyle(.plain)
-                .offset(x: 4, y: -4)
+                .offset(y: 2)
                 .transition(
                     reduceMotion
                         ? .identity
@@ -174,11 +174,18 @@ enum MikuArtwork {
 
 private struct MiniTerminalBubbleShape: Shape {
     func path(in rect: CGRect) -> Path {
-        let radius: CGFloat = 14
-        var path = Path(roundedRect: rect, cornerRadius: radius)
-        path.move(to: CGPoint(x: rect.midX - 7, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY + 7))
-        path.addLine(to: CGPoint(x: rect.midX + 7, y: rect.maxY))
+        let tailHeight: CGFloat = 8
+        let bubbleRect = CGRect(
+            x: rect.minX,
+            y: rect.minY,
+            width: rect.width,
+            height: max(1, rect.height - tailHeight)
+        )
+        let radius: CGFloat = min(14, bubbleRect.height / 2)
+        var path = Path(roundedRect: bubbleRect, cornerRadius: radius)
+        path.move(to: CGPoint(x: rect.midX - 8, y: bubbleRect.maxY - 1))
+        path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.midX + 8, y: bubbleRect.maxY - 1))
         path.closeSubpath()
         return path
     }
