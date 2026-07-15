@@ -2,7 +2,7 @@
 
 MikuCode is a small macOS terminal experiment built around a single live shell session and a Miku-inspired companion UI. It puts a focused terminal panel inside a lightweight SwiftUI stage: type commands, inspect selectable output, search and page through the session, and keep the latest terminal state between launches.
 
-The companion is currently represented by an asset-pending placeholder. MikuCode does not ship an actual licensed Miku 3D model, and it does not claim to be a full replacement for iTerm2, Terminal, or another mature terminal emulator.
+The companion is currently represented by an asset-pending placeholder. MikuCode does not ship an actual licensed Miku 3D model.
 
 ## Scope and non-goals
 
@@ -16,10 +16,6 @@ The project currently focuses on:
 - a compact persisted snapshot of the session.
 
 It is not currently intended to provide multiple tabs or panes, remote connections, profiles, split views, a complete terminal compatibility matrix, an integrated editor, shell history management, or a production-grade terminal emulator feature set.
-
-## Clean-room status and cmux
-
-MikuCode is an independent implementation and is not affiliated with cmux. The repository does not include cmux source code or use cmux as a runtime dependency. “Clean-room” describes the intended independent implementation boundary; it is not a legal opinion or a claim of compatibility with cmux.
 
 ## Architecture
 
@@ -100,7 +96,7 @@ MikuCode is designed for a compact, single-session workload. Incoming output is 
 
 - macOS only; no Linux or Windows target.
 - One local shell session; no tabs, panes, SSH, or remote execution.
-- Terminal emulation and key encoding are incomplete compared with mature emulators.
+- Terminal emulation and key encoding intentionally cover a focused subset of terminal behavior.
 - Pasteboard input rejects terminal control sequences; the protocol subset does not yet cover alternate-screen buffers, scroll regions, hyperlinks, mouse reporting, or full terminal compatibility.
 - The companion is an asset-pending placeholder, not a licensed Miku character model.
 - Visual backlog: the companion asset and broader terminal visual polish remain pending; Metal rendering can fall back to AppKit, which remains the selectable and accessible representation.
