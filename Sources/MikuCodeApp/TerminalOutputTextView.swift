@@ -3,12 +3,14 @@ import AppKit
 final class TerminalOutputTextView: NSTextView {
     var onPageUp: (() -> Void)?
     var onPageDown: (() -> Void)?
-    var onFind: (() -> Void)?
-    var onNextMatch: (() -> Void)?
-    var onPreviousMatch: (() -> Void)?
+    var onInterrupt: (() -> Void)?
     var onClear: (() -> Void)?
     var onRawInput: ((Data) -> Void)?
     var onPaste: ((Data) -> Void)?
+
+    override var acceptsFirstResponder: Bool {
+        true
+    }
 
     func configureForTerminalOutput() {
         isEditable = false
@@ -21,6 +23,8 @@ final class TerminalOutputTextView: NSTextView {
         isVerticallyResizable = true
         isHorizontallyResizable = false
         insertionPointColor = .clear
+        usesFindPanel = false
+        usesFindBar = true
         selectedTextAttributes = [
             .backgroundColor: NSColor.selectedTextBackgroundColor.withAlphaComponent(0.35),
             .foregroundColor: NSColor.clear
@@ -55,11 +59,17 @@ final class TerminalOutputTextView: NSTextView {
         }
         if event.modifierFlags.contains(.command) {
             switch event.charactersIgnoringModifiers?.lowercased() {
-            case "f": onFind?(); return
+            case "f": performFindAction(.showFindInterface); return
             case "g":
-                event.modifierFlags.contains(.shift) ? onPreviousMatch?() : onNextMatch?()
+                performFindAction(
+                    event.modifierFlags.contains(.shift) ? .previousMatch : .nextMatch
+                )
                 return
             case "k": onClear?(); return
+            case ".": onInterrupt?(); return
+            case "a": selectAll(nil); return
+            case "c": copy(nil); return
+            case "v": paste(nil); return
             default: break
             }
         }
@@ -80,6 +90,12 @@ final class TerminalOutputTextView: NSTextView {
             return
         }
         onPaste(Data(string.utf8))
+    }
+
+    private func performFindAction(_ action: NSTextFinder.Action) {
+        let sender = NSMenuItem()
+        sender.tag = action.rawValue
+        performFindPanelAction(sender)
     }
 
     private func terminalKeyEvent(for event: NSEvent) -> TerminalKeyEvent? {

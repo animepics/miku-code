@@ -27,7 +27,7 @@ final class PTYProcess: @unchecked Sendable {
     private let onOutput: OutputHandler
     private let onExit: ExitHandler
     private let onInputError: InputErrorHandler
-    private let writeOperation: WriteOperation
+    private let inputChannel: PTYInputChannel
     private let state = PTYProcessState()
     private var readBuffer = [UInt8](repeating: 0, count: 8_192)
     private var pendingInput = PTYOutboundBuffer(capacity: PTYProcess.outboundCapacity)
@@ -118,7 +118,10 @@ final class PTYProcess: @unchecked Sendable {
         self.onOutput = onOutput
         self.onExit = onExit
         self.onInputError = onInputError
-        self.writeOperation = writeOperation
+        inputChannel = PTYInputChannel(
+            ownedFileDescriptor: masterFileDescriptor,
+            writeOperation: writeOperation
+        )
         queue.setSpecific(key: queueKey, value: ())
         readSource = DispatchSource.makeReadSource(
             fileDescriptor: masterFileDescriptor,
@@ -283,9 +286,9 @@ final class PTYProcess: @unchecked Sendable {
             return
         }
         do {
-            let result = try pendingInput.drain { [masterFileDescriptor, writeOperation] data in
+            let result = try pendingInput.drain { [inputChannel] data in
                 data.withUnsafeBytes { rawBuffer in
-                    writeOperation(masterFileDescriptor, rawBuffer)
+                    inputChannel.write(rawBuffer)
                 }
             }
             if result == .wouldBlock {
@@ -340,6 +343,23 @@ final class PTYProcess: @unchecked Sendable {
     private static func exitCode(fromWaitStatus status: Int32) -> Int32 {
         let signal = status & 0x7F
         return signal == 0 ? (status >> 8) & 0xFF : 128 + signal
+    }
+}
+
+struct PTYInputChannel: Sendable {
+    private let ownedFileDescriptor: Int32
+    private let writeOperation: PTYProcess.WriteOperation
+
+    init(
+        ownedFileDescriptor: Int32,
+        writeOperation: @escaping PTYProcess.WriteOperation
+    ) {
+        self.ownedFileDescriptor = ownedFileDescriptor
+        self.writeOperation = writeOperation
+    }
+
+    func write(_ buffer: UnsafeRawBufferPointer) -> PTYWriteResult {
+        writeOperation(ownedFileDescriptor, buffer)
     }
 }
 

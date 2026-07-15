@@ -1,281 +1,306 @@
+import AppKit
 import SwiftUI
-enum AppMode: String, CaseIterable, Sendable {
-    case idle
-    case focusing
-    case terminalOpen
-    case resetting
-    var next: AppMode {
-        switch self {
-        case .idle: .focusing
-        case .focusing: .terminalOpen
-        case .terminalOpen: .resetting
-        case .resetting: .idle
-        }
-    }
-    func canTransition(to destination: AppMode) -> Bool {
-        destination == next
-    }
-    var canOpenPreview: Bool { self == .idle }
-}
+
 @main
-struct MikuCodeApp: App {
-    var body: some Scene {
-        Window("MikuCode", id: "main") {
-            StageView()
+@MainActor
+enum MikuCodeApp {
+    static func main() {
+        let application = NSApplication.shared
+        let delegate = MikuApplicationDelegate()
+        application.delegate = delegate
+        application.setActivationPolicy(.accessory)
+        withExtendedLifetime(delegate) {
+            application.run()
         }
-        .defaultSize(width: 760, height: 500)
     }
 }
-private struct StageView: View {
+
+@MainActor
+final class MikuApplicationDelegate: NSObject, NSApplicationDelegate {
+    private var coordinator: MikuPanelCoordinator?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let frame = NSScreen.main?.frame ?? CGRect(x: 0, y: 0, width: 1_280, height: 800)
+        coordinator = MikuPanelCoordinator(screenFrame: frame)
+    }
+
+    func applicationDidChangeScreenParameters(_ notification: Notification) {
+        guard let frame = coordinator?.panel.screen?.frame ?? NSScreen.main?.frame else { return }
+        coordinator?.updateDisplayFrame(frame)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        coordinator?.shutdown()
+    }
+}
+
+struct MikuRootView: View {
+    @ObservedObject var presentation: AppPresentationStore
+    @ObservedObject var terminalSession: TerminalSessionModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var mode = AppMode.idle
-    private var avatarSize: CGFloat {
-        switch mode {
-        case .idle, .resetting: 116
-        case .focusing: 152
-        case .terminalOpen: 196
-        }
-    }
+
+    let onOpen: () -> Void
+    let onOpeningComplete: () -> Void
+    let onClose: () -> Void
+    let onClosingComplete: () -> Void
+    var terminalRendererPolicy: TerminalRendererPolicy = .automatic
+
     var body: some View {
-        ZStack {
-            desktopBackground
-            VStack(spacing: 0) {
-                titleBar
-                Spacer(minLength: 24)
-                HStack(spacing: 24) {
-                    if mode == .terminalOpen {
-                        TerminalPanel()
-                            .frame(minWidth: 272, idealWidth: 340, maxWidth: 390)
-                            .layoutPriority(1)
-                            .transition(
-                                .move(edge: .leading)
-                                    .combined(with: .opacity)
-                            )
-                    } else {
-                        Spacer(minLength: 0)
-                    }
-                    Button(action: beginFocus) {
-                        PendingAvatar(size: avatarSize, isActive: mode != .idle)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!mode.canOpenPreview)
-                    .frame(minWidth: avatarSize)
-                    .accessibilityLabel("Asset-pending avatar")
-                    .accessibilityHint(mode.canOpenPreview ? "Opens the visual terminal preview" : "")
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 32)
-                Spacer(minLength: 24)
-                controls
-            }
-            .padding(.bottom, 30)
-        }
-        .frame(minWidth: 620, minHeight: 420)
-    }
-    private var desktopBackground: some View {
-        ZStack {
-            Color(red: 0.045, green: 0.055, blue: 0.075)
-            LinearGradient(
-                colors: [
-                    Color.white.opacity(0.045),
-                    Color.clear,
-                    Color(red: 0.10, green: 0.15, blue: 0.18).opacity(0.34)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            Circle()
-                .fill(Color.cyan.opacity(0.055))
-                .frame(width: 340, height: 340)
-                .blur(radius: 18)
-                .offset(x: 280, y: 120)
-        }
-        .ignoresSafeArea()
-    }
-    private var titleBar: some View {
-        HStack(spacing: 8) {
-            ForEach([Color.red, .yellow, .green], id: \.self) { color in
-                Circle()
-                    .fill(color.opacity(0.72))
-                    .frame(width: 9, height: 9)
-            }
-            Text("MIKU CODE / INTERACTION PREVIEW")
-                .font(.system(.caption, design: .monospaced, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.58))
-                .padding(.leading, 6)
-            Spacer()
-            Text(modeLabel)
-                .font(.system(.caption2, design: .monospaced, weight: .bold))
-                .foregroundStyle(.white.opacity(0.72))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(.white.opacity(0.07), in: Capsule())
-        }
-        .padding(.horizontal, 20)
-        .frame(height: 42)
-        .background(.black.opacity(0.22))
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(.white.opacity(0.07))
-                .frame(height: 1)
-        }
-    }
-    @ViewBuilder
-    private var controls: some View {
-        switch mode {
-        case .idle, .focusing:
-            Button(action: beginFocus) {
-                Label(
-                    mode == .idle ? "Open Miku Code" : "Focusing…",
-                    systemImage: "rectangle.and.hand.point.up.left"
-                )
-                .frame(minWidth: 150)
-            }
-            .buttonStyle(StageButtonStyle(isPrimary: true))
-            .disabled(!mode.canOpenPreview)
-            .keyboardShortcut(.defaultAction)
-        case .terminalOpen:
-            Button(action: reset) {
-                Label("Replay", systemImage: "arrow.counterclockwise")
-                    .frame(minWidth: 150)
-            }
-            .buttonStyle(StageButtonStyle(isPrimary: false))
-            .keyboardShortcut(.defaultAction)
-        case .resetting:
-            Text("RESETTING")
-                .font(.system(.caption, design: .monospaced, weight: .bold))
-                .foregroundStyle(.white.opacity(0.52))
-                .frame(height: 34)
-        }
-    }
-    private var modeLabel: String {
-        switch mode {
-        case .idle: "IDLE"
-        case .focusing: "FOCUSING"
-        case .terminalOpen: "TERMINAL OPEN"
-        case .resetting: "RESETTING"
-        }
-    }
-    private func beginFocus() {
-        guard mode.canOpenPreview else { return }
-        if reduceMotion {
-            transition(to: .focusing)
-            transition(to: .terminalOpen)
-            return
-        }
-        withAnimation(.easeInOut(duration: 0.42)) {
-            transition(to: .focusing)
-        } completion: {
-            guard mode == .focusing else { return }
-            withAnimation(.spring(duration: 0.52, bounce: 0.16)) {
-                transition(to: .terminalOpen)
-            }
-        }
-    }
-    private func reset() {
-        guard mode == .terminalOpen else { return }
-        if reduceMotion {
-            transition(to: .resetting)
-            transition(to: .idle)
-            return
-        }
-        withAnimation(.easeInOut(duration: 0.32)) {
-            transition(to: .resetting)
-        } completion: {
-            guard mode == .resetting else { return }
-            withAnimation(.easeOut(duration: 0.28)) {
-                transition(to: .idle)
-            }
-        }
-    }
-    private func transition(to destination: AppMode) {
-        guard mode.canTransition(to: destination) else { return }
-        mode = destination
-    }
-}
-private struct PendingAvatar: View {
-    let size: CGFloat
-    let isActive: Bool
-    var body: some View {
-        VStack(spacing: 10) {
-            ZStack {
-                Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: [.white.opacity(0.16), .white.opacity(0.07)],
-                            startPoint: .top,
-                            endPoint: .bottom
+        GeometryReader { geometry in
+            let metrics = PresentationLayout.metrics(in: geometry.size)
+            ZStack(alignment: .topLeading) {
+                if presentation.state == .idle {
+                    idleEntry(frame: metrics.idleEntryFrame)
+                        .transition(reduceMotion ? .identity : .opacity)
+                } else {
+                    activeSurface(metrics: metrics)
+                        .opacity(presentation.state == .closing ? 0 : 1)
+                        .scaleEffect(
+                            presentation.state == .closing ? 0.985 : 1,
+                            anchor: .bottomTrailing
                         )
-                    )
-                Circle()
-                    .stroke(
-                        .white.opacity(isActive ? 0.42 : 0.22),
-                        style: StrokeStyle(lineWidth: 1.5, dash: [5, 5])
-                    )
-                VStack(spacing: size * 0.055) {
-                    Circle()
-                        .fill(.white.opacity(0.68))
-                        .frame(width: size * 0.25, height: size * 0.25)
-                    Capsule()
-                        .fill(.white.opacity(0.48))
-                        .frame(width: size * 0.45, height: size * 0.24)
+                        .transition(
+                            reduceMotion
+                                ? .identity
+                                : .opacity.combined(
+                                    with: .scale(scale: 0.965, anchor: .bottomTrailing)
+                                )
+                        )
                 }
             }
-            .frame(width: size, height: size)
-            .shadow(color: .cyan.opacity(isActive ? 0.16 : 0), radius: 22)
-            Text("ASSET PENDING")
-                .font(.system(.caption2, design: .monospaced, weight: .bold))
-                .tracking(1.2)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .foregroundStyle(.white.opacity(0.48))
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .animation(stateAnimation, value: presentation.state)
         }
-        .frame(width: size)
+        .background(Color.clear)
+        .task(id: presentation.state) {
+            await finishTransientState(presentation.state)
+        }
+    }
+
+    private func idleEntry(frame: CGRect) -> some View {
+        MikuEntryButton(action: onOpen)
+            .frame(width: frame.width, height: frame.height)
+            .position(x: frame.midX, y: frame.midY)
+    }
+
+    private func activeSurface(metrics: PresentationLayoutMetrics) -> some View {
+        ZStack(alignment: .topLeading) {
+            MikuVisualTokens.activeVeil
+                .accessibilityHidden(true)
+            TerminalPanel(
+                session: terminalSession,
+                focusRequestID: presentation.focusRequestID,
+                rendererPolicy: terminalRendererPolicy
+            )
+            .frame(
+                width: metrics.terminalFrame.width,
+                height: metrics.terminalFrame.height
+            )
+            .position(
+                x: metrics.terminalFrame.midX,
+                y: metrics.terminalFrame.midY
+            )
+            MikuCompanion(scale: .active)
+                .frame(width: metrics.mikuFrame.width, height: metrics.mikuFrame.height)
+                .position(x: metrics.mikuFrame.midX, y: metrics.mikuFrame.midY)
+                .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("MikuCode terminal")
+    }
+
+    private var stateAnimation: Animation? {
+        guard !reduceMotion else { return nil }
+        return presentation.state == .closing
+            ? .easeIn(duration: MikuVisualTokens.closingDuration)
+            : .easeOut(duration: MikuVisualTokens.openingDuration)
+    }
+
+    private func finishTransientState(_ state: PresentationState) async {
+        switch state {
+        case .opening:
+            if !reduceMotion {
+                try? await Task.sleep(for: .seconds(MikuVisualTokens.openingDuration))
+            }
+            guard !Task.isCancelled else { return }
+            onOpeningComplete()
+        case .closing:
+            if !reduceMotion {
+                try? await Task.sleep(for: .seconds(MikuVisualTokens.closingDuration))
+            }
+            guard !Task.isCancelled else { return }
+            onClosingComplete()
+        case .idle, .terminal:
+            break
+        }
     }
 }
-struct SpeechBubbleShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        let tailWidth: CGFloat = 18
-        let radius = min(18, rect.height / 2)
-        let bubbleMaxX = rect.maxX - tailWidth
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX + radius, y: rect.minY))
-        path.addLine(to: CGPoint(x: bubbleMaxX - radius, y: rect.minY))
-        path.addQuadCurve(to: CGPoint(x: bubbleMaxX, y: rect.minY + radius), control: CGPoint(x: bubbleMaxX, y: rect.minY))
-        path.addLine(to: CGPoint(x: bubbleMaxX, y: rect.midY - 12))
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
-        path.addLine(to: CGPoint(x: bubbleMaxX, y: rect.midY + 12))
-        path.addLine(to: CGPoint(x: bubbleMaxX, y: rect.maxY - radius))
-        path.addQuadCurve(to: CGPoint(x: bubbleMaxX - radius, y: rect.maxY), control: CGPoint(x: bubbleMaxX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.minX + radius, y: rect.maxY))
-        path.addQuadCurve(to: CGPoint(x: rect.minX, y: rect.maxY - radius), control: CGPoint(x: rect.minX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + radius))
-        path.addQuadCurve(to: CGPoint(x: rect.minX + radius, y: rect.minY), control: CGPoint(x: rect.minX, y: rect.minY))
-        path.closeSubpath()
-        return path
+
+private struct MikuEntryButton: View {
+    @FocusState private var isFocused: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            MikuCompanion(scale: .idle)
+                .padding(MikuVisualTokens.space2)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(MikuEntryButtonStyle())
+        .focused($isFocused)
+        .overlay {
+            RoundedRectangle(cornerRadius: MikuVisualTokens.space6)
+                .stroke(
+                    isFocused ? MikuVisualTokens.focusRing : Color.clear,
+                    lineWidth: 2
+                )
+                .padding(MikuVisualTokens.space1)
+        }
+        .accessibilityLabel("Miku, open MikuCode")
+        .accessibilityHint("Opens the terminal in this panel")
     }
 }
-private struct StageButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-    let isPrimary: Bool
+
+private struct MikuEntryButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(.callout, weight: .semibold))
-            .foregroundStyle(.white.opacity(configuration.isPressed ? 0.68 : 0.9))
-            .padding(.horizontal, 18)
-            .frame(height: 36)
-            .background(
-                isPrimary ? Color.cyan.opacity(0.2) : Color.white.opacity(0.08),
-                in: Capsule()
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.82 : 1)
+            .animation(
+                reduceMotion
+                    ? nil
+                    : .easeOut(duration: MikuVisualTokens.pressDuration),
+                value: configuration.isPressed
             )
-            .overlay(
-                Capsule()
-                    .stroke(
-                        isPrimary ? Color.cyan.opacity(0.42) : Color.white.opacity(0.16),
-                        lineWidth: 1
+    }
+}
+
+struct MikuCompanion: View {
+    enum Scale {
+        case idle
+        case active
+    }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isFloating = false
+    let scale: Scale
+
+    var body: some View {
+        GeometryReader { geometry in
+            character(in: geometry.size)
+                .offset(y: floatingOffset)
+                .shadow(
+                    color: MikuVisualTokens.mikuTeal.opacity(scale == .idle ? 0.28 : 0.18),
+                    radius: scale == .idle ? 16 : 24
+                )
+        }
+        .onAppear { updateFloatingMotion() }
+        .onChange(of: reduceMotion) { _, _ in updateFloatingMotion() }
+    }
+
+    private var floatingOffset: CGFloat {
+        guard scale == .idle, !reduceMotion else { return 0 }
+        return isFloating ? -4 : 2
+    }
+
+    private func character(in size: CGSize) -> some View {
+        let width = size.width
+        let height = size.height
+        let headSize = min(width * 0.44, height * 0.22)
+        let bodyWidth = min(width * 0.30, height * 0.17)
+        let hairWidth = min(width * 0.28, height * 0.16)
+
+        return ZStack {
+            twinTail(width: hairWidth, height: height * 0.58)
+                .rotationEffect(.degrees(-8))
+                .position(x: width * 0.20, y: height * 0.48)
+            twinTail(width: hairWidth, height: height * 0.58)
+                .rotationEffect(.degrees(8))
+                .position(x: width * 0.80, y: height * 0.48)
+            Capsule()
+                .fill(
+                    LinearGradient(
+                        colors: [MikuVisualTokens.mikuNeutral, Color.white.opacity(0.44)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
                     )
+                )
+                .frame(width: bodyWidth, height: height * 0.43)
+                .overlay(alignment: .top) {
+                    Capsule()
+                        .fill(MikuVisualTokens.mikuTealDeep)
+                        .frame(width: bodyWidth * 0.48, height: height * 0.18)
+                        .offset(y: height * 0.10)
+                }
+                .position(x: width * 0.52, y: height * 0.70)
+            Circle()
+                .fill(
+                    LinearGradient(
+                        colors: [MikuVisualTokens.mikuNeutral, Color.white.opacity(0.62)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .frame(width: headSize, height: headSize)
+                .overlay(alignment: .top) {
+                    Capsule()
+                        .fill(MikuVisualTokens.mikuTeal)
+                        .frame(width: headSize * 0.96, height: headSize * 0.48)
+                        .offset(y: -headSize * 0.08)
+                }
+                .overlay {
+                    HStack(spacing: headSize * 0.18) {
+                        Capsule().fill(MikuVisualTokens.mikuTealDeep)
+                        Capsule().fill(MikuVisualTokens.mikuTealDeep)
+                    }
+                    .frame(width: headSize * 0.36, height: headSize * 0.055)
+                    .offset(y: headSize * 0.08)
+                }
+                .position(x: width * 0.52, y: height * 0.30)
+            HStack(spacing: headSize * 0.78) {
+                RoundedRectangle(cornerRadius: MikuVisualTokens.space1)
+                    .fill(MikuVisualTokens.mikuTealDeep)
+                RoundedRectangle(cornerRadius: MikuVisualTokens.space1)
+                    .fill(MikuVisualTokens.mikuTealDeep)
+            }
+            .frame(width: headSize * 1.38, height: headSize * 0.12)
+            .position(x: width * 0.52, y: height * 0.27)
+        }
+        .frame(width: width, height: height)
+    }
+
+    private func twinTail(width: CGFloat, height: CGFloat) -> some View {
+        Capsule()
+            .fill(
+                LinearGradient(
+                    colors: [MikuVisualTokens.mikuTeal, MikuVisualTokens.mikuTealDeep],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
             )
-            .scaleEffect(configuration.isPressed ? 0.98 : 1)
-            .opacity(isEnabled ? 1 : 0.62)
+            .frame(width: width, height: height)
+            .overlay {
+                Capsule()
+                    .stroke(Color.white.opacity(0.16), lineWidth: 1)
+            }
+    }
+
+    private func updateFloatingMotion() {
+        guard scale == .idle, !reduceMotion else {
+            isFloating = false
+            return
+        }
+        withAnimation(
+            .easeInOut(duration: MikuVisualTokens.idleFloatDuration)
+                .repeatForever(autoreverses: true)
+        ) {
+            isFloating = true
+        }
     }
 }

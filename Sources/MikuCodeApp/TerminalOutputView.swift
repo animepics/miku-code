@@ -3,28 +3,29 @@ import SwiftUI
 
 struct SelectableTerminalOutput: NSViewRepresentable {
     let page: TerminalPageSlice
-    let searchResults: TerminalSearchResults
-    let activeMatchIndex: Int?
+    let focusRequestID: Int
+    let rendererPolicy: TerminalRendererPolicy
     let onPageUp: () -> Void
     let onPageDown: () -> Void
-    let onFind: () -> Void
-    let onNextMatch: () -> Void
-    let onPreviousMatch: () -> Void
+    let onInterrupt: () -> Void
     let onClear: () -> Void
     let onRawInput: (Data) -> Void
     let onPaste: (Data) -> Void
     let onResize: (Int, Int) -> Void
 
     func makeNSView(context: Context) -> TerminalOutputHostView {
-        TerminalOutputHostView()
+        switch rendererPolicy {
+        case .automatic:
+            TerminalOutputHostView()
+        case .appKitFallback:
+            TerminalOutputHostView(frame: .zero, renderer: nil)
+        }
     }
 
     func updateNSView(_ host: TerminalOutputHostView, context: Context) {
         host.onPageUp = onPageUp
         host.onPageDown = onPageDown
-        host.onFind = onFind
-        host.onNextMatch = onNextMatch
-        host.onPreviousMatch = onPreviousMatch
+        host.onInterrupt = onInterrupt
         host.onClear = onClear
         host.onRawInput = onRawInput
         host.onPaste = onPaste
@@ -32,11 +33,17 @@ struct SelectableTerminalOutput: NSViewRepresentable {
         host.update(
             attributedText: TerminalAttributedText.make(
                 page: page,
-                searchResults: searchResults,
-                activeMatchIndex: activeMatchIndex
+                searchResults: TerminalSearchResults(lines: page.lines, query: ""),
+                activeMatchIndex: nil
             )
         )
+        host.requestTerminalFocus(requestID: focusRequestID)
     }
+}
+
+enum TerminalRendererPolicy {
+    case automatic
+    case appKitFallback
 }
 
 @MainActor
@@ -45,13 +52,12 @@ final class TerminalOutputHostView: NSView {
     private let scrollView = NSScrollView()
     private var renderer: (any TerminalOutputRendering)?
     private var lastAttributedText: NSAttributedString?
+    private var pendingFocusRequestID = 0
 
     private(set) var renderingBackend: TerminalRenderingBackend
     var onPageUp: (() -> Void)? { didSet { textView.onPageUp = onPageUp } }
     var onPageDown: (() -> Void)? { didSet { textView.onPageDown = onPageDown } }
-    var onFind: (() -> Void)? { didSet { textView.onFind = onFind } }
-    var onNextMatch: (() -> Void)? { didSet { textView.onNextMatch = onNextMatch } }
-    var onPreviousMatch: (() -> Void)? { didSet { textView.onPreviousMatch = onPreviousMatch } }
+    var onInterrupt: (() -> Void)? { didSet { textView.onInterrupt = onInterrupt } }
     var onClear: (() -> Void)? { didSet { textView.onClear = onClear } }
     var onRawInput: ((Data) -> Void)? { didSet { textView.onRawInput = onRawInput } }
     var onPaste: ((Data) -> Void)? { didSet { textView.onPaste = onPaste } }
@@ -93,6 +99,30 @@ final class TerminalOutputHostView: NSView {
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         renderCurrentText()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if pendingFocusRequestID > 0 {
+            _ = focusTerminal()
+        }
+    }
+
+    var hasDirectTerminalFocus: Bool {
+        window?.firstResponder === textView
+    }
+
+    @discardableResult
+    func focusTerminal() -> Bool {
+        window?.makeFirstResponder(textView) ?? false
+    }
+
+    func requestTerminalFocus(requestID: Int) {
+        guard requestID > pendingFocusRequestID else { return }
+        pendingFocusRequestID = requestID
+        DispatchQueue.main.async { [weak self] in
+            _ = self?.focusTerminal()
+        }
     }
 
     func update(attributedText: NSAttributedString) {

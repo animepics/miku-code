@@ -1,0 +1,194 @@
+import CoreGraphics
+import SwiftUI
+
+enum PresentationState: String, CaseIterable, Sendable {
+    case idle
+    case opening
+    case terminal
+    case closing
+}
+
+enum PresentationEvent: Sendable {
+    case requestOpen
+    case finishOpening
+    case requestClose
+    case finishClosing
+}
+
+enum PresentationEffect: Equatable, Sendable {
+    case startTerminal
+    case stopTerminal
+    case focusTerminal
+}
+
+struct PresentationTransition: Equatable, Sendable {
+    let source: PresentationState
+    let destination: PresentationState
+    let effects: [PresentationEffect]
+
+    var isNoOp: Bool {
+        source == destination && effects.isEmpty
+    }
+}
+
+struct PresentationStateMachine: Sendable {
+    private(set) var state: PresentationState = .idle
+
+    mutating func send(_ event: PresentationEvent) -> PresentationTransition {
+        let source = state
+        let destination: PresentationState
+        let effects: [PresentationEffect]
+
+        switch (state, event) {
+        case (.idle, .requestOpen):
+            destination = .opening
+            effects = []
+        case (.opening, .finishOpening):
+            destination = .terminal
+            effects = [.startTerminal, .focusTerminal]
+        case (.opening, .requestClose):
+            destination = .closing
+            effects = []
+        case (.terminal, .requestClose):
+            destination = .closing
+            effects = [.stopTerminal]
+        case (.closing, .finishClosing):
+            destination = .idle
+            effects = []
+        default:
+            destination = source
+            effects = []
+        }
+
+        state = destination
+        return PresentationTransition(
+            source: source,
+            destination: destination,
+            effects: effects
+        )
+    }
+}
+
+@MainActor
+protocol PresentationTerminalLifecycle: AnyObject {
+    func start()
+    func stop()
+}
+
+extension TerminalSessionModel: PresentationTerminalLifecycle { }
+
+@MainActor
+final class AppPresentationStore: ObservableObject {
+    @Published private(set) var state: PresentationState = .idle
+    @Published private(set) var focusRequestID = 0
+
+    private var machine = PresentationStateMachine()
+    private let terminalLifecycle: any PresentationTerminalLifecycle
+
+    init(terminalLifecycle: any PresentationTerminalLifecycle) {
+        self.terminalLifecycle = terminalLifecycle
+    }
+
+    @discardableResult
+    func requestOpen() -> Bool {
+        apply(.requestOpen)
+    }
+
+    @discardableResult
+    func finishOpening() -> Bool {
+        apply(.finishOpening)
+    }
+
+    @discardableResult
+    func requestClose() -> Bool {
+        apply(.requestClose)
+    }
+
+    @discardableResult
+    func finishClosing() -> Bool {
+        apply(.finishClosing)
+    }
+
+    private func apply(_ event: PresentationEvent) -> Bool {
+        let transition = machine.send(event)
+        guard !transition.isNoOp else { return false }
+
+        state = transition.destination
+        for effect in transition.effects {
+            switch effect {
+            case .startTerminal:
+                terminalLifecycle.start()
+            case .stopTerminal:
+                terminalLifecycle.stop()
+            case .focusTerminal:
+                focusRequestID &+= 1
+            }
+        }
+        return true
+    }
+}
+
+struct PresentationLayoutMetrics: Equatable {
+    let idleEntryFrame: CGRect
+    let terminalFrame: CGRect
+    let mikuFrame: CGRect
+}
+
+enum PresentationLayout {
+    static func metrics(in size: CGSize) -> PresentationLayoutMetrics {
+        let width = max(1, size.width)
+        let height = max(1, size.height)
+        let activeInset = min(32, max(16, width * 0.03))
+        let terminalSize = CGSize(width: width * 0.74, height: height * 0.84)
+        let terminalFrame = CGRect(
+            x: activeInset,
+            y: (height - terminalSize.height) / 2,
+            width: terminalSize.width,
+            height: terminalSize.height
+        )
+        let mikuMaxX = width - MikuVisualTokens.space4
+        let mikuMinX = terminalFrame.maxX - MikuVisualTokens.space4
+        let mikuHeight = terminalFrame.height * 0.92
+        let mikuFrame = CGRect(
+            x: mikuMinX,
+            y: (height - mikuHeight) / 2,
+            width: max(1, mikuMaxX - mikuMinX),
+            height: mikuHeight
+        )
+        let idleSize = CGSize(width: 160, height: 224)
+        let idleEntryFrame = CGRect(
+            x: width - MikuVisualTokens.space6 - idleSize.width,
+            y: height - MikuVisualTokens.space6 - idleSize.height,
+            width: idleSize.width,
+            height: idleSize.height
+        )
+        return PresentationLayoutMetrics(
+            idleEntryFrame: idleEntryFrame,
+            terminalFrame: terminalFrame,
+            mikuFrame: mikuFrame
+        )
+    }
+}
+
+enum MikuVisualTokens {
+    static let space1: CGFloat = 4
+    static let space2: CGFloat = 8
+    static let space4: CGFloat = 16
+    static let space6: CGFloat = 24
+    static let space8: CGFloat = 32
+
+    static let openingDuration = 0.24
+    static let closingDuration = 0.18
+    static let idleFloatDuration = 1.8
+    static let pressDuration = 0.12
+
+    static let activeVeil = Color.black.opacity(0.18)
+    static let bubbleTop = Color(red: 0.035, green: 0.070, blue: 0.105).opacity(0.94)
+    static let bubbleBottom = Color(red: 0.010, green: 0.022, blue: 0.034).opacity(0.97)
+    static let bubbleRim = Color.white.opacity(0.14)
+    static let terminalText = Color.white.opacity(0.84)
+    static let mikuTeal = Color(red: 0.224, green: 0.851, blue: 0.812)
+    static let mikuTealDeep = Color(red: 0.067, green: 0.498, blue: 0.514)
+    static let mikuNeutral = Color.white.opacity(0.82)
+    static let focusRing = mikuTeal.opacity(0.88)
+}

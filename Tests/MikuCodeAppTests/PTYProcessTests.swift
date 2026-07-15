@@ -4,6 +4,25 @@ import XCTest
 @testable import MikuCodeApp
 
 final class PTYProcessTests: XCTestCase {
+    func testInputChannelWritesOnlyToItsOwnedPTYDescriptor() {
+        let recorder = PTYDescriptorRecorder()
+        let channel = PTYInputChannel(
+            ownedFileDescriptor: 73,
+            writeOperation: { fileDescriptor, buffer in
+                recorder.record(fileDescriptor: fileDescriptor, bytes: Array(buffer))
+                return .written(buffer.count)
+            }
+        )
+        let input = Data("printf local-only".utf8)
+
+        let result = input.withUnsafeBytes { channel.write($0) }
+
+        XCTAssertEqual(result, .written(input.count))
+        XCTAssertEqual(recorder.fileDescriptors, [73])
+        XCTAssertEqual(recorder.bytes, Array(input))
+        XCTAssertFalse(recorder.fileDescriptors.contains(74))
+    }
+
     func testOutboundBufferPreservesLargeFramedPasteAcrossPartialWriteAndWouldBlock() throws {
         let payload = Data(repeating: 0x41, count: 256 * 1024)
         var framedPaste = Data([0x1B, 0x5B, 0x32, 0x30, 0x30, 0x7E])
@@ -236,6 +255,27 @@ final class PTYProcessTests: XCTestCase {
             usleep(20_000)
         } while clock.now < deadline
         return false
+    }
+}
+
+private final class PTYDescriptorRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recordedFileDescriptors: [Int32] = []
+    private var recordedBytes: [UInt8] = []
+
+    var fileDescriptors: [Int32] {
+        lock.withLock { recordedFileDescriptors }
+    }
+
+    var bytes: [UInt8] {
+        lock.withLock { recordedBytes }
+    }
+
+    func record(fileDescriptor: Int32, bytes: [UInt8]) {
+        lock.withLock {
+            recordedFileDescriptors.append(fileDescriptor)
+            recordedBytes.append(contentsOf: bytes)
+        }
     }
 }
 

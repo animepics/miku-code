@@ -1,27 +1,130 @@
 import XCTest
 @testable import MikuCodeApp
 
-final class MikuCodeAppTests: XCTestCase {
-    func testEachModeAllowsItsNextTransition() {
-        for mode in AppMode.allCases {
-            XCTAssertTrue(mode.canTransition(to: mode.next))
+final class PresentationStateMachineTests: XCTestCase {
+    func testPresentationRunsIdleOpeningTerminalClosingIdle() {
+        var machine = PresentationStateMachine()
+
+        XCTAssertEqual(machine.state, .idle)
+        XCTAssertEqual(machine.send(.requestOpen).destination, .opening)
+        XCTAssertEqual(
+            machine.send(.finishOpening),
+            PresentationTransition(
+                source: .opening,
+                destination: .terminal,
+                effects: [.startTerminal, .focusTerminal]
+            )
+        )
+        XCTAssertEqual(
+            machine.send(.requestClose),
+            PresentationTransition(
+                source: .terminal,
+                destination: .closing,
+                effects: [.stopTerminal]
+            )
+        )
+        XCTAssertEqual(machine.send(.finishClosing).destination, .idle)
+    }
+
+    func testRepeatedAndOutOfOrderEventsAreIdempotent() {
+        var machine = PresentationStateMachine()
+
+        XCTAssertTrue(machine.send(.finishOpening).isNoOp)
+        XCTAssertFalse(machine.send(.requestOpen).isNoOp)
+        XCTAssertTrue(machine.send(.requestOpen).isNoOp)
+        XCTAssertFalse(machine.send(.requestClose).isNoOp)
+        XCTAssertTrue(machine.send(.requestClose).isNoOp)
+        XCTAssertFalse(machine.send(.finishClosing).isNoOp)
+        XCTAssertTrue(machine.send(.finishClosing).isNoOp)
+    }
+
+    func testClosingDuringOpeningNeverStartsOrStopsTerminal() {
+        var machine = PresentationStateMachine()
+
+        _ = machine.send(.requestOpen)
+        let transition = machine.send(.requestClose)
+
+        XCTAssertEqual(transition.destination, .closing)
+        XCTAssertTrue(transition.effects.isEmpty)
+    }
+}
+
+@MainActor
+final class PresentationStoreTests: XCTestCase {
+    func testTerminalLifecycleIsTiedOnlyToTerminalState() {
+        let terminal = TerminalLifecycleSpy()
+        let store = AppPresentationStore(terminalLifecycle: terminal)
+
+        XCTAssertTrue(store.requestOpen())
+        XCTAssertFalse(store.requestOpen())
+        XCTAssertEqual(store.state, .opening)
+        XCTAssertEqual(terminal.startCount, 0)
+
+        XCTAssertTrue(store.finishOpening())
+        XCTAssertEqual(store.state, .terminal)
+        XCTAssertEqual(terminal.startCount, 1)
+        XCTAssertEqual(store.focusRequestID, 1)
+        XCTAssertFalse(store.finishOpening())
+        XCTAssertEqual(terminal.startCount, 1)
+
+        XCTAssertTrue(store.requestClose())
+        XCTAssertEqual(store.state, .closing)
+        XCTAssertEqual(terminal.stopCount, 1)
+        XCTAssertFalse(store.requestClose())
+        XCTAssertEqual(terminal.stopCount, 1)
+
+        XCTAssertTrue(store.finishClosing())
+        XCTAssertEqual(store.state, .idle)
+    }
+}
+
+final class PresentationLayoutTests: XCTestCase {
+    func testAdaptiveMetricsKeepTerminalLargeAndMikuFarRight() {
+        let displaySizes = [
+            CGSize(width: 1_024, height: 768),
+            CGSize(width: 1_440, height: 900),
+            CGSize(width: 1_728, height: 1_117)
+        ]
+
+        for size in displaySizes {
+            let metrics = PresentationLayout.metrics(in: size)
+            let terminalWidthRatio = metrics.terminalFrame.width / size.width
+            let terminalHeightRatio = metrics.terminalFrame.height / size.height
+
+            XCTAssertGreaterThanOrEqual(terminalWidthRatio, 0.70)
+            XCTAssertLessThanOrEqual(terminalWidthRatio, 0.78)
+            XCTAssertGreaterThanOrEqual(terminalHeightRatio, 0.80)
+            XCTAssertLessThanOrEqual(terminalHeightRatio, 0.88)
+            XCTAssertGreaterThan(metrics.mikuFrame.midX, size.width * 0.84)
+            XCTAssertEqual(metrics.mikuFrame.maxX, size.width - 16, accuracy: 0.5)
+            XCTAssertGreaterThanOrEqual(
+                metrics.mikuFrame.height,
+                metrics.terminalFrame.height * 0.88
+            )
         }
     }
 
-    func testModesRejectSkippedAndRepeatedTransitions() {
-        for source in AppMode.allCases {
-            for destination in AppMode.allCases where destination != source.next {
-                XCTAssertFalse(
-                    source.canTransition(to: destination),
-                    "Expected \(source) to reject \(destination)"
-                )
-            }
-        }
+    func testIdleEntryRemainsSmallAndLowerRight() {
+        let size = CGSize(width: 1_440, height: 900)
+        let frame = PresentationLayout.metrics(in: size).idleEntryFrame
+
+        XCTAssertEqual(frame.size, CGSize(width: 160, height: 224))
+        XCTAssertEqual(frame.maxX, size.width - 24)
+        XCTAssertEqual(frame.maxY, size.height - 24)
+        XCTAssertLessThan(frame.width * frame.height, size.width * size.height * 0.04)
+    }
+}
+
+@MainActor
+private final class TerminalLifecycleSpy: PresentationTerminalLifecycle {
+    private(set) var startCount = 0
+    private(set) var stopCount = 0
+
+    func start() {
+        startCount += 1
     }
 
-    func testOnlyIdleModeCanOpenPreview() {
-        for mode in AppMode.allCases {
-            XCTAssertEqual(mode.canOpenPreview, mode == .idle)
-        }
+    func stop() {
+        stopCount += 1
     }
 }
