@@ -245,6 +245,52 @@ final class TerminalBufferTests: XCTestCase {
         XCTAssertEqual(buffer.snapshot.plainText, "three")
     }
 
+    func testAlternateScreenIsolatedFromPrimaryScrollbackAndSupportsRowAddressing() {
+        var buffer = TerminalBuffer(columns: 16, rows: 3)
+        buffer.ingest("shell prompt>")
+
+        buffer.ingest("\u{1B}[?1049h\u{1B}[2J\u{1B}[Htop\u{1B}[2;1Hbottom")
+
+        XCTAssertEqual(
+            buffer.snapshot.lines.prefix(2).map(\.plainText),
+            ["top", "bottom"],
+            "A full-screen TUI must draw on an isolated two-dimensional alternate screen."
+        )
+        XCTAssertEqual(buffer.snapshot.lines.count, 3)
+
+        buffer.ingest("\u{1B}[?1049l")
+
+        XCTAssertEqual(
+            buffer.snapshot.lines[0].plainText,
+            "shell prompt>",
+            "Leaving the alternate screen must restore the shell screen instead of retaining TUI frames."
+        )
+    }
+
+    func testAlternateScreenVerticalMovementNormalizesPendingFinalColumn() {
+        var buffer = TerminalBuffer(columns: 3, rows: 2)
+
+        buffer.ingest("\u{1B}[?1049habc\u{1B}[1BZ")
+
+        XCTAssertEqual(
+            buffer.snapshot.lines.prefix(2).map(\.plainText),
+            ["abc", "  Z"],
+            "Moving vertically from the last column must not trigger a phantom wrap and scroll."
+        )
+    }
+
+    func testFixedPrimaryVerticalMovementNormalizesPendingFinalColumnAfterScrollback() {
+        var buffer = TerminalBuffer(columns: 3, rows: 2, maxLines: 8, maxCells: 256)
+
+        buffer.ingest("one\ntwo\nabc\u{1B}[1AZ")
+
+        XCTAssertEqual(
+            buffer.visibleSnapshot.lines.map(\.plainText),
+            ["twZ", "abc"],
+            "Vertical motion within a scrolled primary viewport must clear pending wrap before the next glyph."
+        )
+    }
+
     func testClampsLargeCursorForwardWithinCellLimit() {
         let maxCells = 32
         var buffer = TerminalBuffer(maxCells: maxCells)
