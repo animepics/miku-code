@@ -249,6 +249,5 @@ private struct SearchOverlayFixture: View {
             onClose: { }
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(MikuVisualTokens.terminalBackground)
     }
 }
