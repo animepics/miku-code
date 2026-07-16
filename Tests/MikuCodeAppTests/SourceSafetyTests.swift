@@ -44,14 +44,19 @@ final class SourceSafetyTests: XCTestCase {
             ["Re", "play"].joined(),
             ["Type a ", "command"].joined(),
             ["Search ", "output"].joined(),
-            ["Window", "Group"].joined(),
-            ["Text", "Field("].joined()
+            ["Window", "Group"].joined()
         ]
 
         for value in forbidden {
             XCTAssertFalse(combined.contains(value), "Forbidden presentation surface: \(value)")
         }
         XCTAssertEqual(combined.components(separatedBy: "MikuPanel(").count - 1, 1)
+    }
+
+    func testTerminalFindFieldIsOnlyUsedForTheIntegratedSearchSurface() throws {
+        let fieldSources = try sourceFiles().filter { $0.contents.contains("Text" + "Field(") }
+
+        XCTAssertEqual(fieldSources.map(\.url.lastPathComponent), ["TerminalSearchOverlay.swift"])
     }
 
     private func sourceFiles() throws -> [(url: URL, contents: String)] {

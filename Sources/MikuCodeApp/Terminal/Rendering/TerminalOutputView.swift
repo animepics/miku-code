@@ -3,11 +3,17 @@ import SwiftUI
 
 struct SelectableTerminalOutput: NSViewRepresentable {
     let page: TerminalPageSlice
+    let searchResults: TerminalSearchResults
+    let activeSearchMatchIndex: Int?
     let cursor: TerminalCursor?
     let focusRequestID: Int
     let rendererPolicy: TerminalRendererPolicy
     let onPageUp: () -> Void
     let onPageDown: () -> Void
+    let onFind: () -> Void
+    let onFindNext: () -> Void
+    let onFindPrevious: () -> Void
+    let onDismissFind: (() -> Void)?
     let onInterrupt: () -> Void
     let onClear: () -> Void
     let onRawInput: (Data) -> Void
@@ -26,6 +32,10 @@ struct SelectableTerminalOutput: NSViewRepresentable {
     func updateNSView(_ host: TerminalOutputHostView, context: Context) {
         host.onPageUp = onPageUp
         host.onPageDown = onPageDown
+        host.onFind = onFind
+        host.onFindNext = onFindNext
+        host.onFindPrevious = onFindPrevious
+        host.onDismissFind = onDismissFind
         host.onInterrupt = onInterrupt
         host.onClear = onClear
         host.onRawInput = onRawInput
@@ -34,8 +44,8 @@ struct SelectableTerminalOutput: NSViewRepresentable {
         host.update(
             attributedText: TerminalAttributedText.make(
                 page: page,
-                searchResults: TerminalSearchResults(lines: page.lines, query: ""),
-                activeMatchIndex: nil
+                searchResults: searchResults,
+                activeMatchIndex: activeSearchMatchIndex
             ),
             cursor: cursor
         )
@@ -60,6 +70,10 @@ final class TerminalOutputHostView: NSView {
     private(set) var renderingBackend: TerminalRenderingBackend
     var onPageUp: (() -> Void)? { didSet { textView.onPageUp = onPageUp } }
     var onPageDown: (() -> Void)? { didSet { textView.onPageDown = onPageDown } }
+    var onFind: (() -> Void)? { didSet { textView.onFind = onFind } }
+    var onFindNext: (() -> Void)? { didSet { textView.onFindNext = onFindNext } }
+    var onFindPrevious: (() -> Void)? { didSet { textView.onFindPrevious = onFindPrevious } }
+    var onDismissFind: (() -> Void)? { didSet { textView.onDismissFind = onDismissFind } }
     var onInterrupt: (() -> Void)? { didSet { textView.onInterrupt = onInterrupt } }
     var onClear: (() -> Void)? { didSet { textView.onClear = onClear } }
     var onRawInput: ((Data) -> Void)? { didSet { textView.onRawInput = onRawInput } }
