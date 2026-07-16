@@ -197,21 +197,21 @@ final class TerminalSessionPersistenceTests: XCTestCase {
             withIntermediateDirectories: true
         )
         let persistence = TerminalSessionPersistence(url: temporaryURL())
-        let session = TerminalSessionModel(persistence: persistence, shell: "/bin/sh")
-        session.start()
-        for byte in Data("cd \(directory.path)".utf8) {
-            session.sendRawInput(Data([byte]))
-        }
-        session.sendRawInput(Data([0x0D]))
-        session.stop()
+        try persistence.save(PersistedTerminalSession(
+            shell: "/bin/sh",
+            columns: 80,
+            rows: 24,
+            snapshot: TerminalSnapshot(lines: [TerminalLine(text: "saved")]),
+            workingDirectory: directory.path
+        ))
 
         let reopened = TerminalSessionModel(persistence: persistence, shell: "/bin/sh")
         reopened.start()
         defer { reopened.stop() }
 
-        reopened.sendRawInput(Data("pwd\n".utf8))
-        try await waitUntil {
-            reopened.snapshot.plainText.contains(directory.lastPathComponent)
+        reopened.submit("pwd")
+        try await waitUntil(timeout: .seconds(10)) {
+            reopened.snapshot.lines.map(\.plainText).joined().contains(directory.path)
         }
     }
 

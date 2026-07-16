@@ -305,7 +305,8 @@ struct TerminalBuffer: Sendable {
         let viewportEnd = (fixedScreen || isAlternateScreen)
             ? min(currentLines.count - 1, viewportStart + rows - 1)
             : currentLines.count - 1
-        setCursor(row: min(viewportEnd, max(viewportStart, cursorRow + distance)), column: cursorColumn)
+        let column = min(cursorColumn, max(0, columns - 1))
+        setCursor(row: min(viewportEnd, max(viewportStart, cursorRow + distance)), column: column)
     }
 
     private mutating func handleCSI(parameters values: [Int], final: UInt8, isPrivate: Bool) {
