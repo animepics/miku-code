@@ -3,6 +3,9 @@ import AppKit
 final class TerminalOutputTextView: NSTextView {
     var onPageUp: (() -> Void)?
     var onPageDown: (() -> Void)?
+    var onFind: (() -> Void)?
+    var onFindNext: (() -> Void)?
+    var onFindPrevious: (() -> Void)?
     var onInterrupt: (() -> Void)?
     var onClear: (() -> Void)?
     var onRawInput: ((Data) -> Void)?
@@ -32,7 +35,7 @@ final class TerminalOutputTextView: NSTextView {
             alpha: 0.95
         )
         usesFindPanel = false
-        usesFindBar = true
+        usesFindBar = false
         selectedTextAttributes = [
             .backgroundColor: NSColor.selectedTextBackgroundColor.withAlphaComponent(0.35),
             .foregroundColor: NSColor.clear
@@ -73,11 +76,13 @@ final class TerminalOutputTextView: NSTextView {
         }
         if event.modifierFlags.contains(.command) {
             switch event.charactersIgnoringModifiers?.lowercased() {
-            case "f": performFindAction(.showFindInterface); return
+            case "f": onFind?(); return
             case "g":
-                performFindAction(
-                    event.modifierFlags.contains(.shift) ? .previousMatch : .nextMatch
-                )
+                if event.modifierFlags.contains(.shift) {
+                    onFindPrevious?()
+                } else {
+                    onFindNext?()
+                }
                 return
             case "k": onClear?(); return
             case ".": onInterrupt?(); return
@@ -104,12 +109,6 @@ final class TerminalOutputTextView: NSTextView {
             return
         }
         onPaste(Data(string.utf8))
-    }
-
-    private func performFindAction(_ action: NSTextFinder.Action) {
-        let sender = NSMenuItem()
-        sender.tag = action.rawValue
-        performFindPanelAction(sender)
     }
 
     private func terminalKeyEvent(for event: NSEvent) -> TerminalKeyEvent? {

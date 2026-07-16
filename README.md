@@ -17,8 +17,10 @@ fills the display with a speech-bubble terminal and Miku on the right.
   sending it behind other windows; it returns to the desktop layer only after
   the app loses focus, and never quits MikuCode.
 - Printable keys, control sequences, paste, resize, paging, find, clear, and
-  interrupt use terminal keyboard or native text-view actions; there are no
-  permanent toolbars, text fields, buttons, status chips, or demo controls.
+  interrupt use terminal keyboard actions. Command-F opens a compact transient
+  finder inside the terminal bubble; Command-G and Shift-Command-G move between
+  case-insensitive results, including results on other output pages. There are
+  no permanent toolbars, buttons, status chips, or demo controls.
 - Command-W closes the active presentation and returns the same panel to the
   transparent idle overlay.
 - The shell starts in `~/Desktop` when that directory exists, stops and drains

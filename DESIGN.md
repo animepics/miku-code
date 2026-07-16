@@ -40,8 +40,11 @@ use the close transition and return to `idle`.
   app itself loses focus, and never quits MikuCode.
 - The terminal header is an agent-workspace cue, not a toolbar: it contains the
   app name, the actual PTY state, and one close control. There are no traffic
-  lights, provider selectors, text fields, paging/search controls, or permanent
-  Clear, Interrupt, or Send buttons.
+  lights, provider selectors, paging/search controls, or permanent Clear,
+  Interrupt, or Send buttons. Command-F opens the only transient text field: a
+  compact in-bubble terminal finder. Command-G and Shift-Command-G navigate
+  its case-insensitive matches across output pages; Escape restores terminal
+  focus and removes the finder.
 - The speech bubble resizes directly from its edges and corners. Its frame stays
   inside a 24-point display inset and preserves a minimum right-side Miku rail;
   native directional cursors expose the otherwise unobtrusive resize targets.

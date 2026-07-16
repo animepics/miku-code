@@ -1,6 +1,8 @@
+import AppKit
 import XCTest
 @testable import MikuCodeApp
 
+@MainActor
 final class TerminalPagingTests: XCTestCase {
     private let lines = (0 ..< 7).map { TerminalLine(text: "line \($0)") }
 
@@ -35,5 +37,30 @@ final class TerminalPagingTests: XCTestCase {
         XCTAssertTrue(results.matches.isEmpty)
         XCTAssertNil(results.next(after: nil, direction: .forward))
         XCTAssertNil(results.pageIndex(forMatch: 0, pageSize: 3))
+    }
+
+    func testVisiblePageHighlightsItsActiveSearchMatch() throws {
+        let searchable = [
+            TerminalLine(text: "one"),
+            TerminalLine(text: "beta beta"),
+            TerminalLine(text: "three")
+        ]
+        let page = TerminalPager.page(lines: searchable, requestedPage: 0, pageSize: 3)
+        let results = TerminalSearchResults(lines: searchable, query: "beta")
+        let attributed = TerminalAttributedText.make(
+            page: page,
+            searchResults: results,
+            activeMatchIndex: 1
+        )
+
+        let firstBackground = try XCTUnwrap(
+            attributed.attribute(.backgroundColor, at: 4, effectiveRange: nil) as? NSColor
+        )
+        let activeBackground = try XCTUnwrap(
+            attributed.attribute(.backgroundColor, at: 9, effectiveRange: nil) as? NSColor
+        )
+
+        XCTAssertEqual(firstBackground, NSColor.systemYellow.withAlphaComponent(0.28))
+        XCTAssertEqual(activeBackground, NSColor.systemOrange.withAlphaComponent(0.58))
     }
 }

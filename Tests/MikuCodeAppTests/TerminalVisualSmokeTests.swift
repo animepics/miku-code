@@ -89,6 +89,26 @@ final class TerminalVisualSmokeTests: XCTestCase {
         }
     }
 
+    func testTerminalSearchOverlayRendersActiveResultState() throws {
+        let bitmap = try render(
+            SearchOverlayFixture(),
+            size: CGSize(width: 340, height: 48)
+        )
+
+        XCTAssertGreaterThan(nontransparentSampleRatio(in: bitmap), 0.25)
+
+        if let captureDirectory = ProcessInfo.processInfo.environment["MIKUCODE_CAPTURE_DIR"] {
+            let directory = URL(fileURLWithPath: captureDirectory, isDirectory: true)
+            try FileManager.default.createDirectory(
+                at: directory,
+                withIntermediateDirectories: true
+            )
+            try pngData(from: bitmap).write(
+                to: directory.appendingPathComponent("terminal-search-overlay.png")
+            )
+        }
+    }
+
     func testIdleOverlayAndActiveTerminalRenderAtDisplaySize() async throws {
         let size = CGSize(width: 1_280, height: 800)
         let session = TerminalSessionModel(
@@ -212,5 +232,23 @@ final class TerminalVisualSmokeTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertTrue(condition())
+    }
+}
+
+private struct SearchOverlayFixture: View {
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        TerminalSearchOverlay(
+            query: .constant("needle"),
+            matchCount: 12,
+            activeMatchIndex: 2,
+            isFocused: $isFocused,
+            onNext: { },
+            onPrevious: { },
+            onClose: { }
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(MikuVisualTokens.terminalBackground)
     }
 }

@@ -13,6 +13,10 @@ struct TerminalPanel: View {
     @State private var pageIndex = 0
     @State private var pageSize = 24
     @State private var followsLatestPage = true
+    @State private var isSearchPresented = false
+    @State private var searchQuery = ""
+    @State private var activeSearchMatchIndex: Int?
+    @FocusState private var isSearchFieldFocused: Bool
 
     init(
         session: TerminalSessionModel,
@@ -40,16 +44,25 @@ struct TerminalPanel: View {
         )
     }
 
+    private var searchResults: TerminalSearchResults {
+        TerminalSearchResults(lines: session.snapshot.lines, query: searchQuery)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             TerminalHeader(isRunning: session.isRunning, onClose: onClose)
             SelectableTerminalOutput(
                 page: page,
+                searchResults: searchResults,
+                activeSearchMatchIndex: activeSearchMatchIndex,
                 cursor: visibleCursor,
                 focusRequestID: focusRequestID,
                 rendererPolicy: rendererPolicy,
                 onPageUp: { movePage(by: -1) },
                 onPageDown: { movePage(by: 1) },
+                onFind: beginSearch,
+                onFindNext: { advanceSearch(.forward) },
+                onFindPrevious: { advanceSearch(.backward) },
                 onInterrupt: { session.interrupt() },
                 onClear: { clear() },
                 onRawInput: { session.sendRawInput($0) },
@@ -59,6 +72,21 @@ struct TerminalPanel: View {
             .padding(.leading, MikuVisualTokens.space6)
             .padding(.trailing, MikuVisualTokens.space8)
             .padding(.bottom, MikuVisualTokens.space6)
+        }
+        .overlay(alignment: .topTrailing) {
+            if isSearchPresented {
+                TerminalSearchOverlay(
+                    query: $searchQuery,
+                    matchCount: searchResults.matches.count,
+                    activeMatchIndex: activeSearchMatchIndex,
+                    isFocused: $isSearchFieldFocused,
+                    onNext: { advanceSearch(.forward) },
+                    onPrevious: { advanceSearch(.backward) },
+                    onClose: endSearch
+                )
+                .padding(.top, MikuVisualTokens.space2)
+                .padding(.trailing, MikuVisualTokens.space6)
+            }
         }
         .background {
             SpeechBubbleShape()
@@ -90,6 +118,10 @@ struct TerminalPanel: View {
             let latest = lastPageIndex(lineCount: snapshot.lines.count)
             pageIndex = followsLatestPage ? latest : min(pageIndex, latest)
         }
+        .onChange(of: searchQuery) { _, _ in
+            activeSearchMatchIndex = nil
+            advanceSearch(.forward)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Local shell terminal")
         .accessibilityHint("Direct keyboard input. Output is selectable.")
@@ -117,6 +149,32 @@ struct TerminalPanel: View {
         let destination = min(max(0, page.pageIndex + delta), page.pageCount - 1)
         pageIndex = destination
         followsLatestPage = destination == page.pageCount - 1
+    }
+
+    private func beginSearch() {
+        isSearchPresented = true
+        isSearchFieldFocused = true
+    }
+
+    private func endSearch() {
+        isSearchPresented = false
+        searchQuery = ""
+        activeSearchMatchIndex = nil
+        isSearchFieldFocused = false
+        onFocus()
+    }
+
+    private func advanceSearch(_ direction: TerminalSearchDirection) {
+        let results = searchResults
+        guard let next = results.next(after: activeSearchMatchIndex, direction: direction),
+              let destination = results.pageIndex(forMatch: next, pageSize: pageSize)
+        else {
+            activeSearchMatchIndex = nil
+            return
+        }
+        activeSearchMatchIndex = next
+        pageIndex = destination
+        followsLatestPage = destination == lastPageIndex(lineCount: session.snapshot.lines.count)
     }
 
     private func resizeTerminal(columns: Int, rows: Int) {

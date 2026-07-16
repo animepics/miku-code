@@ -110,6 +110,47 @@ final class TerminalMetalRendererTests: XCTestCase {
         XCTAssertEqual(textView.selectedRange(), NSRange(location: 0, length: 4))
         XCTAssertEqual((textView.string as NSString).substring(with: textView.selectedRange()), "copy")
     }
+
+    func testTerminalOutputRoutesFindKeyboardCommandsWithoutSendingPTYInput() throws {
+        let textView = TerminalOutputTextView()
+        var findCount = 0
+        var nextCount = 0
+        var previousCount = 0
+        var rawInputCount = 0
+        textView.onFind = { findCount += 1 }
+        textView.onFindNext = { nextCount += 1 }
+        textView.onFindPrevious = { previousCount += 1 }
+        textView.onRawInput = { _ in rawInputCount += 1 }
+
+        textView.keyDown(with: try keyEvent(characters: "f", modifiers: .command))
+        textView.keyDown(with: try keyEvent(characters: "g", modifiers: .command))
+        textView.keyDown(with: try keyEvent(characters: "g", modifiers: [.command, .shift]))
+
+        XCTAssertEqual(findCount, 1)
+        XCTAssertEqual(nextCount, 1)
+        XCTAssertEqual(previousCount, 1)
+        XCTAssertEqual(rawInputCount, 0)
+    }
+
+    private func keyEvent(
+        characters: String,
+        modifiers: NSEvent.ModifierFlags
+    ) throws -> NSEvent {
+        try XCTUnwrap(
+            NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: modifiers,
+                timestamp: 0,
+                windowNumber: 0,
+                context: nil,
+                characters: characters,
+                charactersIgnoringModifiers: characters,
+                isARepeat: false,
+                keyCode: 0
+            )
+        )
+    }
 }
 
 private extension TerminalOutputHostView {
