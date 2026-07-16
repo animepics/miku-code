@@ -77,6 +77,16 @@ protocol PresentationTerminalLifecycle: AnyObject {
 
 extension TerminalSessionModel: PresentationTerminalLifecycle { }
 
+extension TerminalWorkspaceModel: PresentationTerminalLifecycle {
+    func start() {
+        startAllSessions()
+    }
+
+    func stop() {
+        stopAllSessions()
+    }
+}
+
 @MainActor
 final class AppPresentationStore: ObservableObject {
     @Published private(set) var state: PresentationState = .idle

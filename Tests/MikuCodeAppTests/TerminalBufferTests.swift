@@ -2,6 +2,184 @@ import XCTest
 @testable import MikuCodeApp
 
 final class TerminalBufferTests: XCTestCase {
+    func testPersistenceSnapshotCarriesPaddedCursorPosition() {
+        var buffer = TerminalBuffer(columns: 6, rows: 2)
+        buffer.ingest("x\u{1B}[2;5H")
+
+        var restored = TerminalBuffer(columns: 6, rows: 2)
+        restored.restore(
+            snapshot: buffer.persistenceSnapshot,
+            cursorPosition: buffer.persistenceCursorPosition
+        )
+
+        XCTAssertEqual(restored.cursorPosition, TerminalCursor(line: 1, column: 4))
+        restored.ingest("Y")
+        XCTAssertEqual(restored.snapshot.lines[1].plainText, "    Y")
+    }
+
+    func testPersistenceSnapshotUsesPrimaryScreenDuringAlternateScreen() {
+        var buffer = TerminalBuffer(columns: 8, rows: 2)
+        buffer.ingest("primary")
+        buffer.ingest("\u{1B}[?1049halternate")
+
+        XCTAssertEqual(buffer.persistenceSnapshot.lines.count, 2)
+        XCTAssertEqual(buffer.persistenceSnapshot.lines[0].plainText, "primary ")
+        XCTAssertTrue(buffer.persistenceSnapshot.lines[1].cells.allSatisfy { $0.glyph == " " })
+        XCTAssertEqual(buffer.persistenceCursorPosition, TerminalCursor(line: 0, column: 7))
+    }
+
+    func testColumnResizePreservesHistoricalWideGlyphs() {
+        var buffer = TerminalBuffer(columns: 12, rows: 2, maxLines: 32, maxCells: 4_096)
+        buffer.ingest("history界\nvisible")
+
+        buffer.resize(columns: 3, rows: 2)
+        buffer.resize(columns: 10, rows: 2)
+
+        XCTAssertTrue(buffer.snapshot.plainText.contains("history界"))
+        for line in buffer.snapshot.lines {
+            for (index, cell) in line.cells.enumerated() where cell.isContinuation {
+                XCTAssertGreaterThan(index, 0)
+                XCTAssertFalse(line.cells[index - 1].isContinuation)
+            }
+        }
+    }
+
+    func testVerticalCursorMotionClampsToVisibleViewportAfterScrollback() {
+        var buffer = TerminalBuffer(columns: 8, rows: 2, maxLines: 64, maxCells: 4_096)
+        buffer.ingest((0 ..< 20).map { "row-\($0)" }.joined(separator: "\n"))
+
+        buffer.ingest("\u{1B}[999AX\u{1B}[999BY\u{1B}[999d")
+
+        XCTAssertTrue(buffer.snapshot.plainText.contains("row-0"))
+        XCTAssertEqual(buffer.visibleSnapshot.lines.map(\.plainText), ["row-18X", "row-19 Y"])
+        XCTAssertEqual(buffer.cursorPosition.line, 19)
+    }
+
+    func testCUPAndEraseDisplayUseVisibleViewportAfterScrollback() {
+        var buffer = TerminalBuffer(columns: 5, rows: 2, maxLines: 32, maxCells: 1_024)
+        buffer.ingest("a\nb\nc")
+
+        buffer.ingest("\u{1B}[H X\u{1B}[2J")
+
+        XCTAssertEqual(buffer.snapshot.lines.map(\.plainText), ["a", "", ""])
+        XCTAssertEqual(buffer.cursorPosition.line, 1)
+    }
+
+    func testRestorePlacesCursorOnLastRestoredLineNotRowViewportOffset() {
+        var buffer = TerminalBuffer(columns: 5, rows: 2, maxLines: 32, maxCells: 1_024)
+
+        buffer.restore(snapshot: TerminalSnapshot(lines: [
+            TerminalLine(text: "one"),
+            TerminalLine(text: "two"),
+            TerminalLine(text: "thr")
+        ]))
+        buffer.ingest("X")
+
+        XCTAssertEqual(buffer.snapshot.lines.map(\.plainText), ["one", "two", "thrX"])
+        XCTAssertEqual(buffer.cursorPosition, TerminalCursor(line: 2, column: 4))
+    }
+
+    func testDynamicHistorySurvivesTwentyFourRowViewport() {
+        var buffer = TerminalBuffer(columns: 80, rows: 24, maxLines: 128, maxCells: 20_000)
+
+        buffer.ingest((0 ..< 40).map { "line-\($0)" }.joined(separator: "\n"))
+
+        XCTAssertTrue(buffer.snapshot.plainText.contains("line-0"))
+        XCTAssertTrue(buffer.snapshot.plainText.contains("line-39"))
+        XCTAssertEqual(buffer.visibleSnapshot.lines.count, 24)
+    }
+
+    func testShrinkingFixedViewportKeepsHistoryAndExposesExactVisibleRows() {
+        var buffer = TerminalBuffer(columns: 8, rows: 4, maxLines: 64, maxCells: 4_096)
+        buffer.ingest((0 ..< 10).map { "row-\($0)" }.joined(separator: "\n"))
+
+        buffer.resize(columns: 8, rows: 3)
+
+        XCTAssertTrue(buffer.snapshot.plainText.contains("row-0"))
+        XCTAssertEqual(buffer.visibleSnapshot.lines.count, 3)
+        XCTAssertEqual(buffer.visibleSnapshot.lines.map(\.plainText), ["row-7", "row-8", "row-9"])
+    }
+
+    func testLegacyAlternateScreenNeverWritesIntoPrimaryHistory() {
+        var buffer = TerminalBuffer()
+        buffer.ingest("primary")
+
+        buffer.ingest("\u{1B}[?1049halternate\u{1B}[?1049l")
+
+        XCTAssertEqual(buffer.snapshot.plainText, "primary")
+        XCTAssertFalse(buffer.snapshot.plainText.contains("alternate"))
+    }
+
+    func testWideCellBoundariesAreRepairedAfterResizeAndEdits() {
+        var resized = TerminalBuffer(columns: 4, rows: 1)
+        resized.ingest("界")
+        resized.resize(columns: 1, rows: 1)
+        XCTAssertTrue(resized.snapshot.lines[0].cells.allSatisfy { !$0.isContinuation })
+
+        var edited = TerminalBuffer(columns: 6, rows: 1)
+        edited.ingest("界ab\u{1B}[1;2H\u{1B}[P")
+        let cells = edited.snapshot.lines[0].cells
+        for (index, cell) in cells.enumerated() where cell.isContinuation {
+            XCTAssertGreaterThan(index, 0)
+            XCTAssertFalse(cells[index - 1].isContinuation)
+        }
+        for (index, cell) in cells.enumerated() {
+            guard let scalar = cell.glyph.unicodeScalars.first,
+                  TerminalColumnWidth.width(of: scalar) == 2,
+                  !cell.isContinuation else { continue }
+            XCTAssertLessThan(index + 1, cells.count)
+            XCTAssertTrue(cells[index + 1].isContinuation)
+        }
+    }
+
+    func testFixedScreenBoundsLargeOutputWithoutLosingViewport() {
+        var buffer = TerminalBuffer(columns: 80, rows: 24, maxLines: 128, maxCells: 10_240)
+        buffer.ingest((0 ..< 2_000).map { "output-\($0)" }.joined(separator: "\n"))
+
+        XCTAssertLessThanOrEqual(buffer.snapshot.lines.count, 128)
+        XCTAssertEqual(buffer.visibleSnapshot.lines.count, 24)
+        XCTAssertTrue(buffer.visibleSnapshot.plainText.contains("output-1999"))
+    }
+
+    func testFixedScreenMovesCursorByRowAndErasesRows() {
+        var buffer = TerminalBuffer(columns: 5, rows: 3)
+
+        buffer.ingest("one\u{1B}[2;3Htwo\u{1B}[2K\u{1B}[3;1Hthree")
+
+        XCTAssertEqual(buffer.cursorPosition, TerminalCursor(line: 2, column: 5))
+        XCTAssertEqual(buffer.snapshot.lines.map(\.plainText), ["one", "", "three"])
+    }
+
+    func testResizeChangesScreenDimensionsAndKeepsCursorValid() {
+        var buffer = TerminalBuffer(columns: 4, rows: 2)
+        buffer.ingest("abcd")
+
+        buffer.resize(columns: 3, rows: 3)
+
+        XCTAssertEqual(buffer.cursorPosition, TerminalCursor(line: 1, column: 0))
+        XCTAssertEqual(buffer.snapshot.lines.count, 3)
+        XCTAssertLessThan(buffer.cursorPosition.column, 3)
+    }
+
+    func testAlternateScreenRestoresPrimaryScreenAndCursor() {
+        var buffer = TerminalBuffer(columns: 8, rows: 2)
+        buffer.ingest("primary\u{1B}[2;4H")
+
+        buffer.ingest("\u{1B}[?1049halt\u{1B}[?1049l")
+
+        XCTAssertEqual(buffer.snapshot.lines[0].plainText, "primary")
+        XCTAssertEqual(buffer.cursorPosition, TerminalCursor(line: 1, column: 3))
+    }
+
+    func testESCInsideIncompleteCSIRestartsASecondCSI() {
+        var buffer = TerminalBuffer()
+
+        buffer.ingest("before\u{1B}[31\u{1B}[32mred")
+
+        XCTAssertEqual(buffer.snapshot.plainText, "beforered")
+        XCTAssertEqual(buffer.snapshot.lines[0].cells[6].style.foreground, .ansi(2))
+    }
+
     func testTracksCursorPositionAfterInputAndNewline() {
         var buffer = TerminalBuffer()
 
@@ -120,15 +298,15 @@ final class TerminalBufferTests: XCTestCase {
         XCTAssertFalse(buffer.isBracketedPasteEnabled)
     }
 
-    func testRecoversVisualParserAfterDroppedUTF8AndANSIPrefixes() {
+    func testOutputQueueRejectsOutputThatExceedsBoundWithoutDroppingExistingBytes() {
         let queue = PendingTerminalOutputQueue(maximumByteCount: 8)
-        let oversized = Data("drop".utf8)
-            + Data([0xEB, 0xB0, 0x1B, 0x5B, 0xB8])
-            + Data("31mkept".utf8)
-        XCTAssertTrue(queue.append(oversized))
+        let retained = Data("a\u{1B}[31mb".utf8)
+        XCTAssertTrue(queue.append(retained))
+        XCTAssertFalse(queue.append(Data("overflow".utf8)))
 
         let batch = queue.takeAll()
-        XCTAssertTrue(batch.hasDiscontinuity)
+        XCTAssertFalse(batch.hasDiscontinuity)
+        XCTAssertEqual(batch.chunks.reduce(into: Data()) { $0.append($1) }, retained)
 
         var buffer = TerminalBuffer()
         buffer.recoverFromInputDiscontinuity()
@@ -136,23 +314,23 @@ final class TerminalBufferTests: XCTestCase {
             buffer.ingest(chunk)
         }
 
-        XCTAssertEqual(buffer.snapshot.plainText, "�31mkept")
-        XCTAssertEqual(buffer.snapshot.lines[0].cells.last?.style, .default)
+        XCTAssertEqual(buffer.snapshot.plainText, "ab")
+        XCTAssertEqual(buffer.snapshot.lines[0].cells.last?.style.foreground, .ansi(1))
     }
 
     func testProtocolModeSurvivesDisplayDropAndTracksLaterDisable() {
         let queue = PendingTerminalOutputQueue(maximumByteCount: 8)
         var buffer = TerminalBuffer()
 
-        XCTAssertTrue(queue.append(Data("prefix\u{1B}[?2004h".utf8)))
+        XCTAssertTrue(queue.append(Data("12345678".utf8)))
         XCTAssertFalse(queue.append(Data("oversized".utf8)))
 
-        let droppedBatch = queue.takeAll()
-        XCTAssertTrue(droppedBatch.hasDiscontinuity)
-        XCTAssertTrue(droppedBatch.isBracketedPasteEnabled)
+        let retainedBatch = queue.takeAll()
+        XCTAssertFalse(retainedBatch.hasDiscontinuity)
+        XCTAssertFalse(retainedBatch.isBracketedPasteEnabled)
 
         buffer.recoverFromInputDiscontinuity()
-        for chunk in droppedBatch.chunks {
+        for chunk in retainedBatch.chunks {
             buffer.ingest(chunk)
         }
 

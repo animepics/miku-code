@@ -1,4 +1,68 @@
 import AppKit
+import SwiftUI
+
+enum TerminalFinderShortcut: Equatable {
+    enum Action: Equatable {
+        case next
+        case previous
+    }
+
+    private struct Modifiers: OptionSet {
+        let rawValue: UInt8
+
+        static let command = Modifiers(rawValue: 1 << 0)
+        static let shift = Modifiers(rawValue: 1 << 1)
+        static let option = Modifiers(rawValue: 1 << 2)
+        static let control = Modifiers(rawValue: 1 << 3)
+    }
+
+    static func action(
+        character: String?,
+        modifiers: NSEvent.ModifierFlags
+    ) -> Action? {
+        action(character: character, modifiers: normalized(
+            command: modifiers.contains(.command),
+            shift: modifiers.contains(.shift),
+            option: modifiers.contains(.option),
+            control: modifiers.contains(.control)
+        ))
+    }
+
+    static func action(
+        character: String?,
+        modifiers: EventModifiers
+    ) -> Action? {
+        action(character: character, modifiers: normalized(
+            command: modifiers.contains(.command),
+            shift: modifiers.contains(.shift),
+            option: modifiers.contains(.option),
+            control: modifiers.contains(.control)
+        ))
+    }
+
+    private static func action(character: String?, modifiers: Modifiers) -> Action? {
+        guard character?.lowercased() == "g" else { return nil }
+        switch modifiers {
+        case .command: return .next
+        case [.command, .shift]: return .previous
+        default: return nil
+        }
+    }
+
+    private static func normalized(
+        command: Bool,
+        shift: Bool,
+        option: Bool,
+        control: Bool
+    ) -> Modifiers {
+        var modifiers: Modifiers = []
+        if command { modifiers.insert(.command) }
+        if shift { modifiers.insert(.shift) }
+        if option { modifiers.insert(.option) }
+        if control { modifiers.insert(.control) }
+        return modifiers
+    }
+}
 
 final class TerminalOutputTextView: NSTextView {
     var onPageUp: (() -> Void)?
@@ -11,6 +75,7 @@ final class TerminalOutputTextView: NSTextView {
     var onClear: (() -> Void)?
     var onRawInput: ((Data) -> Void)?
     var onPaste: ((Data) -> Void)?
+    var onTerminalClick: (() -> Void)?
 
     override var acceptsFirstResponder: Bool {
         true
@@ -61,6 +126,7 @@ final class TerminalOutputTextView: NSTextView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        onTerminalClick?()
         window?.makeKeyAndOrderFront(nil)
         _ = window?.makeFirstResponder(self)
         super.mouseDown(with: event)
@@ -79,16 +145,19 @@ final class TerminalOutputTextView: NSTextView {
             onDismissFind()
             return
         }
+        if let finderAction = TerminalFinderShortcut.action(
+            character: event.charactersIgnoringModifiers,
+            modifiers: event.modifierFlags
+        ) {
+            switch finderAction {
+            case .next: onFindNext?()
+            case .previous: onFindPrevious?()
+            }
+            return
+        }
         if event.modifierFlags.contains(.command) {
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "f": onFind?(); return
-            case "g":
-                if event.modifierFlags.contains(.shift) {
-                    onFindPrevious?()
-                } else {
-                    onFindNext?()
-                }
-                return
             case "k": onClear?(); return
             case ".": onInterrupt?(); return
             case "a": selectAll(nil); return

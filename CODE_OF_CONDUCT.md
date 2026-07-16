@@ -19,4 +19,6 @@ Unacceptable behavior includes harassment, discrimination, sexualized language o
 
 ## Enforcement and reporting
 
-Project maintainers may remove, edit, or reject contributions that violate this Code of Conduct and may take fair corrective action. This Code applies within project spaces and whenever an individual is officially representing the project. Report unacceptable behavior privately to project maintainers through GitHub; do not create a public issue containing sensitive details. Reports will be handled as confidentially as practical.
+Project maintainers may remove, edit, or reject contributions that violate this Code of Conduct and may take fair corrective action. This Code applies within project spaces and whenever an individual is officially representing the project.
+
+To report unacceptable behavior, contact a repository maintainer privately using the contact information on the maintainer's profile. For this repository, start with the [@animepics GitHub profile](https://github.com/animepics) and use its listed email address or other private contact method. Do not create a public issue containing sensitive details. Reports will be handled as confidentially as practical.

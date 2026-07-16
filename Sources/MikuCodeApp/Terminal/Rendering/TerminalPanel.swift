@@ -9,6 +9,8 @@ struct TerminalPanel: View {
     let onResize: (TerminalBubbleResizeEdge, CGSize) -> Void
     let onResizeEnded: () -> Void
     let rendererPolicy: TerminalRendererPolicy
+    let showsChrome: Bool
+    let showsResizeHandles: Bool
 
     @State private var pageIndex = 0
     @State private var pageSize = 24
@@ -16,6 +18,7 @@ struct TerminalPanel: View {
     @State private var isSearchPresented = false
     @State private var searchQuery = ""
     @State private var activeSearchMatchIndex: Int?
+    @State private var activeSearchMatchIdentity: TerminalFinderMatchIdentity?
     @FocusState private var isSearchFieldFocused: Bool
 
     init(
@@ -25,7 +28,9 @@ struct TerminalPanel: View {
         onClose: @escaping () -> Void,
         onResize: @escaping (TerminalBubbleResizeEdge, CGSize) -> Void,
         onResizeEnded: @escaping () -> Void,
-        rendererPolicy: TerminalRendererPolicy = .automatic
+        rendererPolicy: TerminalRendererPolicy = .automatic,
+        showsChrome: Bool = true,
+        showsResizeHandles: Bool = true
     ) {
         self.session = session
         self.focusRequestID = focusRequestID
@@ -34,6 +39,8 @@ struct TerminalPanel: View {
         self.onResize = onResize
         self.onResizeEnded = onResizeEnded
         self.rendererPolicy = rendererPolicy
+        self.showsChrome = showsChrome
+        self.showsResizeHandles = showsResizeHandles
     }
 
     private var page: TerminalPageSlice {
@@ -50,7 +57,9 @@ struct TerminalPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TerminalHeader(isRunning: session.isRunning, onClose: onClose)
+            if showsChrome {
+                TerminalHeader(isRunning: session.isRunning, onClose: onClose)
+            }
             SelectableTerminalOutput(
                 page: page,
                 searchResults: searchResults,
@@ -58,6 +67,7 @@ struct TerminalPanel: View {
                 cursor: visibleCursor,
                 focusRequestID: focusRequestID,
                 rendererPolicy: rendererPolicy,
+                onFocus: onFocus,
                 onPageUp: { movePage(by: -1) },
                 onPageDown: { movePage(by: 1) },
                 onFind: beginSearch,
@@ -89,38 +99,40 @@ struct TerminalPanel: View {
                 .padding(.trailing, MikuVisualTokens.space6)
             }
         }
-        .background {
-            SpeechBubbleShape()
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            MikuVisualTokens.bubbleTop,
-                            MikuVisualTokens.bubbleBottom
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-        }
-        .overlay {
-            SpeechBubbleShape()
-                .stroke(MikuVisualTokens.bubbleRim, lineWidth: 1)
-        }
-        .overlay {
-            TerminalResizeHandles(onResize: onResize, onResizeEnded: onResizeEnded)
-        }
-        .shadow(
-            color: MikuVisualTokens.mikuTealDeep.opacity(0.24),
-            radius: MikuVisualTokens.space6,
-            x: 0,
-            y: MikuVisualTokens.space2
-        )
+        .modifier(TerminalPanelChrome(
+            isEnabled: showsChrome,
+            showsResizeHandles: showsResizeHandles,
+            onResize: onResize,
+            onResizeEnded: onResizeEnded
+        ))
         .onReceive(session.$snapshot) { snapshot in
             let latest = lastPageIndex(lineCount: snapshot.lines.count)
+            if let activeSearchMatchIdentity {
+                let results = TerminalSearchResults(lines: snapshot.lines, query: searchQuery)
+                guard let anchor = TerminalFinderPageAnchor.anchor(
+                    for: activeSearchMatchIdentity,
+                    results: results,
+                    lines: snapshot.lines,
+                    pageSize: pageSize
+                ) else {
+                    activeSearchMatchIndex = nil
+                    self.activeSearchMatchIdentity = nil
+                    pageIndex = followsLatestPage ? latest : min(pageIndex, latest)
+                    return
+                }
+                activeSearchMatchIndex = anchor.matchIndex
+                pageIndex = anchor.pageIndex
+                followsLatestPage = false
+                return
+            }
+            if activeSearchMatchIndex != nil {
+                activeSearchMatchIndex = nil
+            }
             pageIndex = followsLatestPage ? latest : min(pageIndex, latest)
         }
         .onChange(of: searchQuery) { _, _ in
             activeSearchMatchIndex = nil
+            activeSearchMatchIdentity = nil
             advanceSearch(.forward)
         }
         .accessibilityElement(children: .contain)
@@ -144,6 +156,8 @@ struct TerminalPanel: View {
         session.clear()
         pageIndex = 0
         followsLatestPage = true
+        activeSearchMatchIndex = nil
+        activeSearchMatchIdentity = nil
     }
 
     private func movePage(by delta: Int) {
@@ -161,6 +175,7 @@ struct TerminalPanel: View {
         isSearchPresented = false
         searchQuery = ""
         activeSearchMatchIndex = nil
+        activeSearchMatchIdentity = nil
         isSearchFieldFocused = false
         onFocus()
     }
@@ -171,9 +186,15 @@ struct TerminalPanel: View {
               let destination = results.pageIndex(forMatch: next, pageSize: pageSize)
         else {
             activeSearchMatchIndex = nil
+            activeSearchMatchIdentity = nil
             return
         }
         activeSearchMatchIndex = next
+        activeSearchMatchIdentity = TerminalFinderPageAnchor.identity(
+            forMatch: next,
+            results: results,
+            lines: session.snapshot.lines
+        )
         pageIndex = destination
         followsLatestPage = destination == lastPageIndex(lineCount: session.snapshot.lines.count)
     }
@@ -182,7 +203,25 @@ struct TerminalPanel: View {
         let nextPageSize = max(5, rows)
         if nextPageSize != pageSize {
             pageSize = nextPageSize
-            if followsLatestPage {
+            if let activeSearchMatchIdentity,
+               let anchor = TerminalFinderPageAnchor.anchor(
+                   for: activeSearchMatchIdentity,
+                   results: searchResults,
+                   lines: session.snapshot.lines,
+                   pageSize: nextPageSize
+               ) {
+                self.activeSearchMatchIndex = anchor.matchIndex
+                pageIndex = anchor.pageIndex
+                followsLatestPage = false
+            } else if self.activeSearchMatchIdentity != nil {
+                self.activeSearchMatchIndex = nil
+                self.activeSearchMatchIdentity = nil
+                pageIndex = lastPageIndex(
+                    lineCount: session.snapshot.lines.count,
+                    size: nextPageSize
+                )
+                followsLatestPage = true
+            } else if followsLatestPage {
                 pageIndex = lastPageIndex(
                     lineCount: session.snapshot.lines.count,
                     size: nextPageSize
@@ -197,7 +236,68 @@ struct TerminalPanel: View {
     }
 }
 
-private struct TerminalResizeHandles: View {
+enum TerminalFinderPageAnchor {
+    static func identity(
+        forMatch matchIndex: Int,
+        results: TerminalSearchResults,
+        lines: [TerminalLine]
+    ) -> TerminalFinderMatchIdentity? {
+        guard results.matches.indices.contains(matchIndex) else { return nil }
+        let match = results.matches[matchIndex]
+        guard lines.indices.contains(match.lineIndex) else { return nil }
+        let occurrence = results.matches[..<matchIndex].reduce(into: 0) { count, prior in
+            guard lines.indices.contains(prior.lineIndex),
+                  lines[prior.lineIndex].plainText == lines[match.lineIndex].plainText,
+                  prior.column == match.column,
+                  prior.length == match.length
+            else { return }
+            count += 1
+        }
+        return TerminalFinderMatchIdentity(
+            lineText: lines[match.lineIndex].plainText,
+            column: match.column,
+            length: match.length,
+            occurrence: occurrence
+        )
+    }
+
+    static func anchor(
+        for identity: TerminalFinderMatchIdentity,
+        results: TerminalSearchResults,
+        lines: [TerminalLine],
+        pageSize: Int
+    ) -> TerminalFinderMatchAnchor? {
+        var occurrence = 0
+        for matchIndex in results.matches.indices {
+            let match = results.matches[matchIndex]
+            guard lines.indices.contains(match.lineIndex),
+                  lines[match.lineIndex].plainText == identity.lineText,
+                  match.column == identity.column,
+                  match.length == identity.length
+            else { continue }
+            if occurrence == identity.occurrence,
+               let pageIndex = results.pageIndex(forMatch: matchIndex, pageSize: pageSize) {
+                return TerminalFinderMatchAnchor(matchIndex: matchIndex, pageIndex: pageIndex)
+            }
+            occurrence += 1
+        }
+        return nil
+    }
+}
+
+struct TerminalFinderMatchIdentity: Equatable {
+    let lineText: String
+    let column: Int
+    let length: Int
+    let occurrence: Int
+}
+
+struct TerminalFinderMatchAnchor: Equatable {
+    let matchIndex: Int
+    let pageIndex: Int
+}
+
+struct TerminalResizeHandles: View {
     let onResize: (TerminalBubbleResizeEdge, CGSize) -> Void
     let onResizeEnded: () -> Void
 
@@ -301,7 +401,7 @@ private enum TerminalResizeCursor {
     }
 }
 
-private struct TerminalHeader: View {
+struct TerminalHeader: View {
     let isRunning: Bool
     let onClose: () -> Void
 

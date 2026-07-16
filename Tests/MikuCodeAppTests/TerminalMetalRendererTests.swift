@@ -111,6 +111,101 @@ final class TerminalMetalRendererTests: XCTestCase {
         XCTAssertEqual((textView.string as NSString).substring(with: textView.selectedRange()), "copy")
     }
 
+    func testLayoutDoesNotRerasterizeUnchangedTerminalOutput() {
+        let renderer = SucceedingTerminalRenderer()
+        let host = TerminalOutputHostView(
+            frame: NSRect(x: 0, y: 0, width: 320, height: 180),
+            renderer: renderer
+        )
+        let attributedText = NSAttributedString(string: "stable terminal frame")
+
+        host.update(attributedText: attributedText)
+        host.layoutSubtreeIfNeeded()
+        host.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(
+            renderer.renderAttempts,
+            1,
+            "Layout passes without a text or viewport change must not rerasterize the Metal texture"
+        )
+    }
+
+    func testMouseDownThroughMetalHostRoutesToTerminalTextView() throws {
+        let renderer = SucceedingTerminalRenderer()
+        let host = TerminalOutputHostView(
+            frame: NSRect(x: 0, y: 0, width: 120, height: 40),
+            renderer: renderer
+        )
+        host.update(attributedText: NSAttributedString(string: "terminal"))
+
+        let window = NSWindow(
+            contentRect: host.frame,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        window.makeKeyAndOrderFront(nil)
+        _ = window.makeFirstResponder(nil)
+
+        let event = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: CGPoint(x: 60, y: 20),
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 1,
+            clickCount: 1,
+            pressure: 1
+        ))
+        let mouseUp = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseUp,
+            location: event.locationInWindow,
+            modifierFlags: [],
+            timestamp: 0.1,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 2,
+            clickCount: 1,
+            pressure: 0
+        ))
+        NSApp.postEvent(mouseUp, atStart: false)
+        window.sendEvent(event)
+
+        XCTAssertTrue(host.hasDirectTerminalFocus)
+    }
+
+    func testMouseDownThroughMetalHostNotifiesWorkspaceFocusBeforeTextInput() throws {
+        let renderer = SucceedingTerminalRenderer()
+        let host = TerminalOutputHostView(
+            frame: NSRect(x: 0, y: 0, width: 120, height: 40),
+            renderer: renderer
+        )
+        host.update(attributedText: NSAttributedString(string: "terminal"))
+        var focusNotifications = 0
+        host.onTerminalClick = { focusNotifications += 1 }
+
+        let window = NSWindow(
+            contentRect: host.frame,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        window.makeKeyAndOrderFront(nil)
+        let event = try mouseEvent(window: window, type: .leftMouseDown)
+        let mouseUp = try mouseEvent(window: window, type: .leftMouseUp)
+        NSApp.postEvent(mouseUp, atStart: false)
+
+        window.sendEvent(event)
+
+        XCTAssertEqual(focusNotifications, 1)
+        XCTAssertTrue(host.hasDirectTerminalFocus)
+    }
+
     func testTerminalOutputRoutesFindKeyboardCommandsWithoutSendingPTYInput() throws {
         let textView = TerminalOutputTextView()
         var findCount = 0
@@ -127,6 +222,8 @@ final class TerminalMetalRendererTests: XCTestCase {
         textView.keyDown(with: try keyEvent(characters: "f", modifiers: .command))
         textView.keyDown(with: try keyEvent(characters: "g", modifiers: .command))
         textView.keyDown(with: try keyEvent(characters: "g", modifiers: [.command, .shift]))
+        textView.keyDown(with: try keyEvent(characters: "g", modifiers: [.command, .option]))
+        textView.keyDown(with: try keyEvent(characters: "g", modifiers: [.command, .shift, .control]))
         textView.keyDown(with: try keyEvent(characters: "\u{1B}", modifiers: [], keyCode: 53))
 
         XCTAssertEqual(findCount, 1)
@@ -155,6 +252,20 @@ final class TerminalMetalRendererTests: XCTestCase {
                 keyCode: keyCode
             )
         )
+    }
+
+    private func mouseEvent(window: NSWindow, type: NSEvent.EventType) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(
+            with: type,
+            location: CGPoint(x: 60, y: 20),
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: type == .leftMouseDown ? 1 : 2,
+            clickCount: 1,
+            pressure: type == .leftMouseDown ? 1 : 0
+        ))
     }
 }
 

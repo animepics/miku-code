@@ -7,6 +7,7 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
     let panel: MikuPanel
 
     private let terminalSession: TerminalSessionModel
+    private let terminalWorkspace: TerminalWorkspaceModel
     private let presentation: AppPresentationStore
     private let hitTestView: OverlayHitTestView
     private let ordersFront: Bool
@@ -15,12 +16,26 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
 
     init(
         screenFrame: CGRect,
-        terminalSession: TerminalSessionModel = TerminalSessionModel(),
+        terminalSession: TerminalSessionModel? = nil,
+        terminalWorkspace: TerminalWorkspaceModel? = nil,
         ordersFront: Bool = true
     ) {
         self.screenFrame = screenFrame
+        let workspace: TerminalWorkspaceModel
+        if let terminalWorkspace {
+            workspace = terminalWorkspace
+        } else if let terminalSession {
+            workspace = TerminalWorkspaceModel(
+                sessionFactory: InitialTerminalWorkspaceSessionFactory(initial: terminalSession)
+            )
+        } else {
+            workspace = TerminalWorkspaceModel()
+        }
+        self.terminalWorkspace = workspace
         self.terminalSession = terminalSession
-        presentation = AppPresentationStore(terminalLifecycle: terminalSession)
+            ?? (workspace.focusedSession as? TerminalSessionModel)
+            ?? TerminalSessionModel()
+        presentation = AppPresentationStore(terminalLifecycle: self.terminalWorkspace)
         self.ordersFront = ordersFront
         panel = MikuPanel(
             contentRect: screenFrame,
@@ -103,6 +118,15 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
     private func configurePanelBase() {
         panel.delegate = self
         panel.onCloseRequest = { [weak self] in self?.requestClose() }
+        panel.onSplitRight = { [weak self] in
+            _ = self?.terminalWorkspace.splitRight()
+        }
+        panel.onSplitBottom = { [weak self] in
+            _ = self?.terminalWorkspace.splitBottom()
+        }
+        panel.onNewTab = { [weak self] in
+            _ = self?.terminalWorkspace.createTab()
+        }
         panel.onIdleEntryClick = { [weak self] point in
             self?.openIdleEntry(at: point)
         }
@@ -127,6 +151,7 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
         let root = MikuRootView(
             presentation: presentation,
             terminalSession: terminalSession,
+            workspace: terminalWorkspace,
             onOpen: { [weak self] in self?.requestOpen() },
             onOpeningComplete: { [weak self] in self?.completeOpening() },
             onClose: { [weak self] in self?.requestClose() },
@@ -188,10 +213,38 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
     )
 }
 
+@MainActor
+private final class InitialTerminalWorkspaceSessionFactory: TerminalWorkspaceSessionFactory {
+    private var initial: TerminalSessionModel?
+
+    init(initial: TerminalSessionModel) {
+        self.initial = initial
+    }
+
+    func makeSession() -> any TerminalWorkspaceSession {
+        if let initial {
+            self.initial = nil
+            return initial
+        }
+        return TerminalSessionModel()
+    }
+
+    func makeSession(persistence: TerminalSessionPersistence) -> any TerminalWorkspaceSession {
+        if let initial {
+            self.initial = nil
+            return initial
+        }
+        return TerminalSessionModel(persistence: persistence)
+    }
+}
+
 final class MikuPanel: NSPanel {
     var isTerminalPresented = false
     var onCloseRequest: (() -> Void)?
     var onIdleEntryClick: ((NSPoint) -> Void)?
+    var onSplitRight: (() -> Void)?
+    var onSplitBottom: (() -> Void)?
+    var onNewTab: (() -> Void)?
 
     override var canBecomeKey: Bool {
         true
@@ -232,6 +285,17 @@ final class MikuPanel: NSPanel {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if isTerminalPresented, let action = TerminalWorkspaceShortcut.action(for: event) {
+            switch action {
+            case .newTab:
+                onNewTab?()
+            case .splitRight:
+                onSplitRight?()
+            case .splitBottom:
+                onSplitBottom?()
+            }
+            return true
+        }
         if PanelCloseKey.matches(event) {
             onCloseRequest?()
             return true

@@ -208,4 +208,47 @@ final class AppShellPolicyTests: XCTestCase {
         XCTAssertTrue(host.focusTerminal())
         XCTAssertTrue(host.hasDirectTerminalFocus)
     }
+
+    func testMouseDownThroughTerminalHierarchyLeavesTextViewAsFirstResponder() throws {
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        let host = TerminalOutputHostView(frame: window.contentView!.bounds, renderer: nil)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        window.makeKeyAndOrderFront(nil)
+        _ = window.makeFirstResponder(nil)
+
+        let event = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: CGPoint(x: 320, y: 240),
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 1,
+            clickCount: 1,
+            pressure: 1
+        ))
+        let mouseUp = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseUp,
+            location: event.locationInWindow,
+            modifierFlags: [],
+            timestamp: 0.1,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 2,
+            clickCount: 1,
+            pressure: 0
+        ))
+        let hitView = host.hitTest(event.locationInWindow)
+        XCTAssertTrue(hitView is TerminalOutputTextView)
+        NSApp.postEvent(mouseUp, atStart: false)
+        window.sendEvent(event)
+
+        XCTAssertTrue(host.hasDirectTerminalFocus)
+    }
 }

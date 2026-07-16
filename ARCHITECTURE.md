@@ -10,7 +10,7 @@ Companion/            Idle/terminal presentation state and transparent panel
 Terminal/
   Core/               ANSI parsing, buffer, paging, input encoding, value types
   PTY/                Pseudoterminal process and non-blocking I/O boundary
-  Session/            Session lifecycle, persistence, observable model
+  Session/            Per-PTY lifecycle, workspace topology, persistence, observable models
   Rendering/          AppKit, Metal, and SwiftUI terminal presentation
   Welcome/            First-session terminal banner
 Assets/               Processed application and companion artwork
@@ -19,8 +19,13 @@ Assets/               Processed application and companion artwork
 Dependency direction is intentionally one-way:
 
 ```text
-Application + Companion -> Terminal Rendering -> Terminal Session -> PTY + Core
+Application + Companion -> Terminal Rendering -> Terminal Workspace/Session -> PTY + Core
 ```
+
+`TerminalWorkspaceModel` is the only owner of tab/split topology. Every leaf
+maps to exactly one `TerminalSessionModel` and one `TerminalSessionID`-derived
+persistence file; views route focus and raw input to that leaf only. It never
+creates another `NSWindow`.
 
 `Terminal/Core` contains deterministic terminal behavior and must not import
 SwiftUI, AppKit, Metal, or process-launch concerns. UI and process boundaries

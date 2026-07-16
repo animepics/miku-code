@@ -8,6 +8,7 @@ struct SelectableTerminalOutput: NSViewRepresentable {
     let cursor: TerminalCursor?
     let focusRequestID: Int
     let rendererPolicy: TerminalRendererPolicy
+    let onFocus: () -> Void
     let onPageUp: () -> Void
     let onPageDown: () -> Void
     let onFind: () -> Void
@@ -41,6 +42,7 @@ struct SelectableTerminalOutput: NSViewRepresentable {
         host.onRawInput = onRawInput
         host.onPaste = onPaste
         host.onResize = onResize
+        host.onTerminalClick = onFocus
         host.update(
             attributedText: TerminalAttributedText.make(
                 page: page,
@@ -66,6 +68,8 @@ final class TerminalOutputHostView: NSView {
     private var renderer: (any TerminalOutputRendering)?
     private var lastAttributedText: NSAttributedString?
     private var pendingFocusRequestID = 0
+    private var lastRenderedViewport: (size: CGSize, backingScale: CGFloat)?
+    private var lastReportedGridSize: (columns: Int, rows: Int)?
 
     private(set) var renderingBackend: TerminalRenderingBackend
     var onPageUp: (() -> Void)? { didSet { textView.onPageUp = onPageUp } }
@@ -79,6 +83,7 @@ final class TerminalOutputHostView: NSView {
     var onRawInput: ((Data) -> Void)? { didSet { textView.onRawInput = onRawInput } }
     var onPaste: ((Data) -> Void)? { didSet { textView.onPaste = onPaste } }
     var onResize: ((Int, Int) -> Void)?
+    var onTerminalClick: (() -> Void)? { didSet { textView.onTerminalClick = onTerminalClick } }
 
     override init(frame frameRect: NSRect) {
         let renderer = TerminalMetalRenderer.makeDefault()
@@ -106,7 +111,7 @@ final class TerminalOutputHostView: NSView {
         scrollView.frame = bounds
         textView.frame = bounds
         cursorView.frame = bounds
-        renderCurrentText()
+        renderCurrentTextIfViewportChanged()
 
         let font = NSFont.monospacedSystemFont(ofSize: MikuVisualTokens.terminalFontSize, weight: .regular)
         cursorView.update(
@@ -115,12 +120,18 @@ final class TerminalOutputHostView: NSView {
         )
         let columns = max(20, Int((bounds.width - MikuVisualTokens.terminalPaddingX * 2) / max(1, font.maximumAdvancement.width)))
         let rows = max(5, Int((bounds.height - MikuVisualTokens.terminalPaddingY * 2) / MikuVisualTokens.terminalCellLineHeight))
+        let gridSize = (columns, rows)
+        guard lastReportedGridSize?.columns != columns || lastReportedGridSize?.rows != rows else {
+            return
+        }
+        lastReportedGridSize = gridSize
         onResize?(columns, rows)
     }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        renderCurrentText()
+        lastRenderedViewport = nil
+        renderCurrentTextIfViewportChanged()
     }
 
     override func viewDidMoveToWindow() {
@@ -131,6 +142,11 @@ final class TerminalOutputHostView: NSView {
     }
 
     override var acceptsFirstResponder: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard bounds.contains(point) else { return nil }
+        return textView
+    }
 
     override func mouseDown(with event: NSEvent) {
         _ = focusTerminal()
@@ -200,13 +216,33 @@ final class TerminalOutputHostView: NSView {
         }
     }
 
+    private func renderCurrentTextIfViewportChanged() {
+        guard let lastAttributedText, renderer != nil else { return }
+        let viewport = currentViewport
+        guard lastRenderedViewport?.size != viewport.size
+            || lastRenderedViewport?.backingScale != viewport.backingScale
+        else { return }
+        if !render(lastAttributedText) {
+            activateAppKitFallback()
+        }
+    }
+
     private func render(_ attributedText: NSAttributedString) -> Bool {
         guard let renderer else { return false }
-        return renderer.render(
+        let viewport = currentViewport
+        let didRender = renderer.render(
             attributedText: attributedText,
-            viewportSize: bounds.size,
-            backingScale: window?.backingScaleFactor ?? 1
+            viewportSize: viewport.size,
+            backingScale: viewport.backingScale
         )
+        if didRender {
+            lastRenderedViewport = viewport
+        }
+        return didRender
+    }
+
+    private var currentViewport: (size: CGSize, backingScale: CGFloat) {
+        (bounds.size, window?.backingScaleFactor ?? 1)
     }
 
     private func activateAppKitFallback() {
@@ -215,6 +251,7 @@ final class TerminalOutputHostView: NSView {
         renderer.view.removeFromSuperview()
         self.renderer = nil
         renderingBackend = .appKitFallback
+        lastRenderedViewport = nil
 
         guard let lastAttributedText else { return }
         let selection = textView.selectedRange()
