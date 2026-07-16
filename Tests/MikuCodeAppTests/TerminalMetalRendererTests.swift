@@ -116,25 +116,30 @@ final class TerminalMetalRendererTests: XCTestCase {
         var findCount = 0
         var nextCount = 0
         var previousCount = 0
+        var dismissCount = 0
         var rawInputCount = 0
         textView.onFind = { findCount += 1 }
         textView.onFindNext = { nextCount += 1 }
         textView.onFindPrevious = { previousCount += 1 }
+        textView.onDismissFind = { dismissCount += 1 }
         textView.onRawInput = { _ in rawInputCount += 1 }
 
         textView.keyDown(with: try keyEvent(characters: "f", modifiers: .command))
         textView.keyDown(with: try keyEvent(characters: "g", modifiers: .command))
         textView.keyDown(with: try keyEvent(characters: "g", modifiers: [.command, .shift]))
+        textView.keyDown(with: try keyEvent(characters: "\u{1B}", modifiers: [], keyCode: 53))
 
         XCTAssertEqual(findCount, 1)
         XCTAssertEqual(nextCount, 1)
         XCTAssertEqual(previousCount, 1)
+        XCTAssertEqual(dismissCount, 1)
         XCTAssertEqual(rawInputCount, 0)
     }
 
     private func keyEvent(
         characters: String,
-        modifiers: NSEvent.ModifierFlags
+        modifiers: NSEvent.ModifierFlags,
+        keyCode: UInt16 = 0
     ) throws -> NSEvent {
         try XCTUnwrap(
             NSEvent.keyEvent(
@@ -147,7 +152,7 @@ final class TerminalMetalRendererTests: XCTestCase {
                 characters: characters,
                 charactersIgnoringModifiers: characters,
                 isARepeat: false,
-                keyCode: 0
+                keyCode: keyCode
             )
         )
     }

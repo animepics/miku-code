@@ -63,6 +63,7 @@ struct TerminalPanel: View {
                 onFind: beginSearch,
                 onFindNext: { advanceSearch(.forward) },
                 onFindPrevious: { advanceSearch(.backward) },
+                onDismissFind: isSearchPresented ? { endSearch() } : nil,
                 onInterrupt: { session.interrupt() },
                 onClear: { clear() },
                 onRawInput: { session.sendRawInput($0) },

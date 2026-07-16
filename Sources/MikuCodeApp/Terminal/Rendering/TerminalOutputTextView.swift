@@ -6,6 +6,7 @@ final class TerminalOutputTextView: NSTextView {
     var onFind: (() -> Void)?
     var onFindNext: (() -> Void)?
     var onFindPrevious: (() -> Void)?
+    var onDismissFind: (() -> Void)?
     var onInterrupt: (() -> Void)?
     var onClear: (() -> Void)?
     var onRawInput: ((Data) -> Void)?
@@ -72,6 +73,10 @@ final class TerminalOutputTextView: NSTextView {
         }
         if event.keyCode == 121 {
             onPageDown?()
+            return
+        }
+        if event.keyCode == 53, let onDismissFind {
+            onDismissFind()
             return
         }
         if event.modifierFlags.contains(.command) {

@@ -13,6 +13,7 @@ struct SelectableTerminalOutput: NSViewRepresentable {
     let onFind: () -> Void
     let onFindNext: () -> Void
     let onFindPrevious: () -> Void
+    let onDismissFind: (() -> Void)?
     let onInterrupt: () -> Void
     let onClear: () -> Void
     let onRawInput: (Data) -> Void
@@ -34,6 +35,7 @@ struct SelectableTerminalOutput: NSViewRepresentable {
         host.onFind = onFind
         host.onFindNext = onFindNext
         host.onFindPrevious = onFindPrevious
+        host.onDismissFind = onDismissFind
         host.onInterrupt = onInterrupt
         host.onClear = onClear
         host.onRawInput = onRawInput
@@ -71,6 +73,7 @@ final class TerminalOutputHostView: NSView {
     var onFind: (() -> Void)? { didSet { textView.onFind = onFind } }
     var onFindNext: (() -> Void)? { didSet { textView.onFindNext = onFindNext } }
     var onFindPrevious: (() -> Void)? { didSet { textView.onFindPrevious = onFindPrevious } }
+    var onDismissFind: (() -> Void)? { didSet { textView.onDismissFind = onDismissFind } }
     var onInterrupt: (() -> Void)? { didSet { textView.onInterrupt = onInterrupt } }
     var onClear: (() -> Void)? { didSet { textView.onClear = onClear } }
     var onRawInput: ((Data) -> Void)? { didSet { textView.onRawInput = onRawInput } }
