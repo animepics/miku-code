@@ -6,6 +6,8 @@ struct PersistedTerminalSession: Codable, Equatable, Sendable {
     let columns: Int
     let rows: Int
     let snapshot: TerminalSnapshot
+    let cursorPosition: TerminalCursor?
+    let workingDirectory: String?
     let savedAt: Date
 
     init(
@@ -13,6 +15,8 @@ struct PersistedTerminalSession: Codable, Equatable, Sendable {
         columns: Int,
         rows: Int,
         snapshot: TerminalSnapshot,
+        cursorPosition: TerminalCursor? = nil,
+        workingDirectory: String? = nil,
         savedAt: Date = Date()
     ) {
         schemaVersion = 1
@@ -20,6 +24,8 @@ struct PersistedTerminalSession: Codable, Equatable, Sendable {
         self.columns = columns
         self.rows = rows
         self.snapshot = snapshot
+        self.cursorPosition = cursorPosition
+        self.workingDirectory = workingDirectory
         self.savedAt = savedAt
     }
 }

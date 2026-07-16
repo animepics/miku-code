@@ -22,5 +22,6 @@ For changes to the companion or terminal presentation, also launch
 terminal input, and close-to-idle. After a push, inspect the matching GitHub
 Actions run before reporting CI as healthy.
 
-Keep the app as one panel and one local PTY terminal. Do not add a preview
-desktop window, external-terminal launch path, or permanent demo controls.
+Keep the app as one panel with one local PTY per workspace leaf. Do not add a
+preview desktop window, external-terminal launch path, or permanent demo
+controls.

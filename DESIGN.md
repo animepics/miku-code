@@ -14,8 +14,8 @@ the Dock. Development `swift run` output is not part of the product UI.
 | --- | --- | --- |
 | `idle` | Transparent panel; a centered front-facing chibi Miku stays still, changes to attentive eye contact on hover, and reveals a terminal bubble | Stopped |
 | `opening` | Same panel transitions to the active composition | Stopped |
-| `terminal` | Screen-sized, borderless, normal-level panel with a large speech-bubble PTY terminal, compact MikuCode header, and Miku right rail | Running and directly focused |
-| `closing` | Active composition leaves the same panel | Stopped, drained, and persisted |
+| `terminal` | Screen-sized, borderless, normal-level panel with a large speech-bubble local-terminal workspace, compact MikuCode header, and Miku right rail | Each visible leaf is running and the focused pane is directly focused |
+| `closing` | Active composition leaves the same panel | PTYs stopped, drained, and persisted |
 
 Repeated or out-of-order events are no-ops. Command-W and panel-close requests
 use the close transition and return to `idle`.
@@ -33,13 +33,18 @@ use the close transition and return to `idle`.
   reveals a small speech-bubble terminal affordance. The companion never walks,
   slides, or bobs in idle; only the intentional gaze state changes.
   Clicking either Miku herself or that bubble begins the terminal transition.
-- In terminal state, the bubble header contains `miku-code` and one close
-  control. Hovering expanded Miku reveals a close marker. Clicking either close
+- In terminal state, the bubble header contains `miku-code`, a horizontally
+  scrollable selected-tab strip, the actual focused-PTY state, and one close
+  control. `Command-T` creates a tab, `Command-D` splits the focused pane to
+  the right, and `Shift-Command-D` splits it below; these actions retain the
+  one-panel, one-bubble composition. Hovering expanded Miku reveals a close
+  marker. Clicking either close
   target stops the terminal and returns the same running app to its small idle
   companion at the floating layer; it only returns behind other apps after the
   app itself loses focus, and never quits MikuCode.
 - The terminal header is an agent-workspace cue, not a toolbar: it contains the
-  app name, the actual PTY state, and one close control. There are no traffic
+  app name, tab navigation, the actual focused-PTY state, and one close
+  control. There are no traffic
   lights, provider selectors, paging/search controls, or permanent Clear,
   Interrupt, or Send buttons. Command-F opens the only transient text field: a
   compact in-bubble terminal finder. Command-G and Shift-Command-G navigate
@@ -61,8 +66,9 @@ event monitor is used.
 
 PTY output is read without blocking, input is bounded and drained through a
 write source, resize is sent through `TIOCSWINSZ`, and shutdown sends `SIGHUP`
-with a bounded `SIGKILL` fallback. Session snapshots are bounded and persisted
-on terminal exit.
+with a bounded `SIGKILL` fallback. Each workspace leaf owns its own PTY and
+bounded snapshot; the tab/split/focus layout and per-session snapshots persist
+on close and restore on the next launch.
 
 ## Visual tokens
 

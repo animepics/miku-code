@@ -19,6 +19,8 @@ final class TerminalSessionPersistenceTests: XCTestCase {
             columns: 132,
             rows: 43,
             snapshot: snapshot,
+            cursorPosition: TerminalCursor(line: 7, column: 19),
+            workingDirectory: "/tmp/miku-session",
             savedAt: savedAt
         )
 
@@ -28,6 +30,8 @@ final class TerminalSessionPersistenceTests: XCTestCase {
         XCTAssertEqual(loaded, state)
         XCTAssertEqual(loaded.schemaVersion, 1)
         XCTAssertEqual(loaded.snapshot.lines[0].cells[0].style, style)
+        XCTAssertEqual(loaded.cursorPosition, TerminalCursor(line: 7, column: 19))
+        XCTAssertEqual(loaded.workingDirectory, "/tmp/miku-session")
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
         XCTAssertEqual(attributes[.posixPermissions] as? Int, 0o600)
     }
@@ -139,6 +143,26 @@ final class TerminalSessionPersistenceTests: XCTestCase {
     }
 
     @MainActor
+    func testModelAppliesPersistedDimensionsBeforeRestoringWideSnapshot() throws {
+        let url = temporaryURL()
+        let persistence = TerminalSessionPersistence(url: url)
+        let wideLine = String(repeating: "a", count: 80) + "界"
+        try persistence.save(PersistedTerminalSession(
+            shell: "/bin/sh",
+            columns: 132,
+            rows: 31,
+            snapshot: TerminalSnapshot(lines: [TerminalLine(text: wideLine)])
+        ))
+
+        let session = TerminalSessionModel(persistence: persistence, shell: "/bin/sh")
+        session.start()
+        defer { session.stop() }
+
+        XCTAssertTrue(session.snapshot.plainText.contains("界"))
+        XCTAssertEqual(session.cursorPosition.column, 82)
+    }
+
+    @MainActor
     func testModelStopAndReopenPersistsSnapshotAndDimensions() async throws {
         let url = temporaryURL()
         let persistence = TerminalSessionPersistence(url: url)
@@ -162,6 +186,33 @@ final class TerminalSessionPersistenceTests: XCTestCase {
         XCTAssertTrue(reopened.snapshot.plainText.contains(marker))
         reopened.submit("stty size")
         try await waitUntil { reopened.snapshot.plainText.contains("31 97") }
+    }
+
+    @MainActor
+    func testModelReopensShellInPersistedWorkingDirectory() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true
+        )
+        let persistence = TerminalSessionPersistence(url: temporaryURL())
+        let session = TerminalSessionModel(persistence: persistence, shell: "/bin/sh")
+        session.start()
+        for byte in Data("cd \(directory.path)".utf8) {
+            session.sendRawInput(Data([byte]))
+        }
+        session.sendRawInput(Data([0x0D]))
+        session.stop()
+
+        let reopened = TerminalSessionModel(persistence: persistence, shell: "/bin/sh")
+        reopened.start()
+        defer { reopened.stop() }
+
+        reopened.sendRawInput(Data("pwd\n".utf8))
+        try await waitUntil {
+            reopened.snapshot.plainText.contains(directory.lastPathComponent)
+        }
     }
 
     private func state(shell: String) -> PersistedTerminalSession {

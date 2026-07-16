@@ -72,6 +72,7 @@ final class MikuApplicationDelegate: NSObject, NSApplicationDelegate {
 struct MikuRootView: View {
     @ObservedObject var presentation: AppPresentationStore
     @ObservedObject var terminalSession: TerminalSessionModel
+    let workspace: TerminalWorkspaceModel?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var resizedTerminalFrame: CGRect?
     @State private var resizeOrigin: CGRect?
@@ -83,6 +84,28 @@ struct MikuRootView: View {
     let onClosingComplete: () -> Void
     var terminalFrameOverride: CGRect? = nil
     var terminalRendererPolicy: TerminalRendererPolicy = .automatic
+
+    init(
+        presentation: AppPresentationStore,
+        terminalSession: TerminalSessionModel,
+        workspace: TerminalWorkspaceModel? = nil,
+        onOpen: @escaping () -> Void,
+        onOpeningComplete: @escaping () -> Void,
+        onClose: @escaping () -> Void,
+        onClosingComplete: @escaping () -> Void,
+        terminalFrameOverride: CGRect? = nil,
+        terminalRendererPolicy: TerminalRendererPolicy = .automatic
+    ) {
+        self.presentation = presentation
+        self.terminalSession = terminalSession
+        self.workspace = workspace
+        self.onOpen = onOpen
+        self.onOpeningComplete = onOpeningComplete
+        self.onClose = onClose
+        self.onClosingComplete = onClosingComplete
+        self.terminalFrameOverride = terminalFrameOverride
+        self.terminalRendererPolicy = terminalRendererPolicy
+    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -131,21 +154,33 @@ struct MikuRootView: View {
         return ZStack(alignment: .topLeading) {
             MikuVisualTokens.activeVeil
                 .accessibilityHidden(true)
-            TerminalPanel(
-                session: terminalSession,
-                focusRequestID: presentation.focusRequestID,
-                onFocus: presentation.requestTerminalFocus,
-                onClose: onClose,
-                onResize: { edge, translation in
-                    resizeTerminal(
-                        edge: edge,
-                        translation: translation,
-                        displaySize: displaySize
+            Group {
+                if let workspace {
+                    TerminalWorkspaceView(
+                        workspace: workspace,
+                        focusRequestID: presentation.focusRequestID,
+                        onFocus: presentation.requestTerminalFocus,
+                        onClose: onClose,
+                        onResize: { edge, translation in
+                            resizeTerminal(edge: edge, translation: translation, displaySize: displaySize)
+                        },
+                        onResizeEnded: { resizeOrigin = nil },
+                        rendererPolicy: terminalRendererPolicy
                     )
-                },
-                onResizeEnded: { resizeOrigin = nil },
-                rendererPolicy: terminalRendererPolicy
-            )
+                } else {
+                    TerminalPanel(
+                        session: terminalSession,
+                        focusRequestID: presentation.focusRequestID,
+                        onFocus: presentation.requestTerminalFocus,
+                        onClose: onClose,
+                        onResize: { edge, translation in
+                            resizeTerminal(edge: edge, translation: translation, displaySize: displaySize)
+                        },
+                        onResizeEnded: { resizeOrigin = nil },
+                        rendererPolicy: terminalRendererPolicy
+                    )
+                }
+            }
             .frame(
                 width: terminalFrame.width,
                 height: terminalFrame.height

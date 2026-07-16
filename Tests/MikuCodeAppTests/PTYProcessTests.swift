@@ -92,6 +92,30 @@ final class PTYProcessTests: XCTestCase {
         XCTAssertEqual(capture.matchCount, 1)
     }
 
+    func testOutputBackpressurePausesAndResumesWithoutDroppingBytes() throws {
+        let outputCapacity = LockedValue<Int>()
+        outputCapacity.set(0)
+        let marker = "__MIKU_LOSSLESS_OUTPUT__"
+        let received = expectation(description: "output after resume")
+        let output = PTYCapture(token: marker, expectation: received)
+        let process = try PTYProcess.launch(
+            shell: "/bin/sh",
+            outputCapacity: { outputCapacity.value ?? 0 },
+            onOutput: { data in
+                output.append(data)
+            },
+            onExit: { _ in }
+        )
+        try process.write(Data("printf '\(marker)'; exit\n".utf8))
+        usleep(100_000)
+        XCTAssertFalse(output.text.contains(marker))
+
+        outputCapacity.set(4_096)
+        process.resumeOutputReading()
+        wait(for: [received], timeout: 5)
+        XCTAssertTrue(output.text.contains(marker))
+    }
+
     func testShellRoundTripResizeAndExitStatus() throws {
         let outputReceived = expectation(description: "PTY output")
         let processExited = expectation(description: "PTY exit")

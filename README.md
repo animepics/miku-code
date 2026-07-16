@@ -12,7 +12,11 @@ fills the display with a speech-bubble terminal and Miku on the right.
   attentive gaze and reveals a small terminal speech bubble; selecting either
   Miku or that bubble opens the full terminal in the same panel.
 - The expanded terminal uses the default MikuCode theme with a compact
-  `miku-code` header and close button. Selecting the expanded Miku or the
+  `miku-code` header, a horizontally scrollable tab strip, and one close
+  button. `Command-T` opens a new local shell tab; `Command-D` splits the
+  focused terminal to the right; `Shift-Command-D` splits it below. Each leaf
+  owns an independent PTY, transcript, current directory, and persisted
+  session snapshot. Selecting the expanded Miku or the
   close button returns the same running app to its small idle Miku without
   sending it behind other windows; it returns to the desktop layer only after
   the app loses focus, and never quits MikuCode.
@@ -40,8 +44,10 @@ in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 - `MikuPanelCoordinator` retains the single panel and applies the presentation
   state machine.
-- `TerminalPanel` embeds the speech-bubble terminal surface.
-- `TerminalSessionModel` owns PTY lifecycle, buffering, persistence, and
+- `TerminalWorkspaceModel` owns tabs, focused-pane splits, per-session
+  storage, and workspace restoration while retaining one outer speech bubble.
+- `TerminalPanel` embeds an individual terminal pane.
+- `TerminalSessionModel` owns one PTY lifecycle, buffering, persistence, and
   terminal updates.
 - `PTYProcess` uses `forkpty`, a bounded non-blocking output/input path, and
   direct writes to its owned PTY master.
@@ -67,10 +73,11 @@ Requirements: macOS 14 or later, Swift 6 or later, and a local POSIX shell.
 
 ## Scope
 
-MikuCode provides one local shell session. Tabs, panes, remote connections,
-profiles, SSH, editor features, and complete terminal compatibility are out of
-scope. The protocol intentionally covers a focused subset of UTF-8, ANSI SGR,
-cursor movement, erasure, and bracketed paste behavior.
+MikuCode provides local shell tabs and focused-pane splits inside one panel.
+Remote connections, profiles, SSH, editor features, tab closing/reordering,
+and complete terminal compatibility are out of scope. The protocol
+intentionally covers a focused subset of UTF-8, ANSI SGR, cursor movement,
+erasure, and bracketed paste behavior.
 
 ## License
 

@@ -63,4 +63,192 @@ final class TerminalPagingTests: XCTestCase {
         XCTAssertEqual(firstBackground, NSColor.systemYellow.withAlphaComponent(0.28))
         XCTAssertEqual(activeBackground, NSColor.systemOrange.withAlphaComponent(0.58))
     }
+
+    func testActiveMatchAnchorMovesWithPageSizeAndRemainsVisibleAfterOutput() throws {
+        let searchable = (0 ..< 8).map { TerminalLine(text: "line \($0) needle") }
+        let results = TerminalSearchResults(lines: searchable, query: "needle")
+        let identity = try XCTUnwrap(
+            TerminalFinderPageAnchor.identity(
+                forMatch: 3,
+                results: results,
+                lines: searchable
+            )
+        )
+
+        XCTAssertEqual(
+            try XCTUnwrap(TerminalFinderPageAnchor.anchor(
+                for: identity,
+                results: results,
+                lines: searchable,
+                pageSize: 3
+            )).pageIndex,
+            1
+        )
+        XCTAssertEqual(
+            try XCTUnwrap(TerminalFinderPageAnchor.anchor(
+                for: identity,
+                results: results,
+                lines: searchable,
+                pageSize: 4
+            )).pageIndex,
+            0
+        )
+
+        let appended = searchable + [TerminalLine(text: "new output")]
+        XCTAssertEqual(
+            try XCTUnwrap(TerminalFinderPageAnchor.anchor(
+                for: identity,
+                results: TerminalSearchResults(lines: appended, query: "needle"),
+                lines: appended,
+                pageSize: 3
+            )).pageIndex,
+            1
+        )
+        XCTAssertEqual(
+            TerminalPager.page(lines: appended, requestedPage: 99, pageSize: 3).pageIndex,
+            2
+        )
+    }
+
+    func testActiveMatchAnchorClearsWhenOutputInvalidatesSelection() throws {
+        let originalLines = [TerminalLine(text: "needle")]
+        let results = TerminalSearchResults(
+            lines: originalLines,
+            query: "needle"
+        )
+
+        let identity = try XCTUnwrap(
+            TerminalFinderPageAnchor.identity(
+                forMatch: 0,
+                results: results,
+                lines: originalLines
+            )
+        )
+        let remainingLines: [TerminalLine] = []
+        XCTAssertNil(TerminalFinderPageAnchor.anchor(
+            for: identity,
+            results: TerminalSearchResults(lines: remainingLines, query: "needle"),
+            lines: remainingLines,
+            pageSize: 3
+        ))
+    }
+
+    func testActiveMatchRemapsAfterPrepend() throws {
+        let original = [
+            TerminalLine(text: "target needle"),
+            TerminalLine(text: "after")
+        ]
+        let originalResults = TerminalSearchResults(lines: original, query: "needle")
+        let identity = try XCTUnwrap(
+            TerminalFinderPageAnchor.identity(
+                forMatch: 0,
+                results: originalResults,
+                lines: original
+            )
+        )
+
+        let changed = [
+            TerminalLine(text: "prefix needle"),
+            TerminalLine(text: "target needle"),
+            TerminalLine(text: "after")
+        ]
+        let changedResults = TerminalSearchResults(lines: changed, query: "needle")
+
+        let anchor = try XCTUnwrap(
+            TerminalFinderPageAnchor.anchor(
+                for: identity,
+                results: changedResults,
+                lines: changed,
+                pageSize: 2
+            )
+        )
+        XCTAssertEqual(anchor.matchIndex, 1)
+        XCTAssertEqual(anchor.pageIndex, 0)
+    }
+
+    func testActiveMatchRemapsWhenPrecedingLineGainsAMatch() throws {
+        let original = [
+            TerminalLine(text: "before"),
+            TerminalLine(text: "target needle")
+        ]
+        let originalResults = TerminalSearchResults(lines: original, query: "needle")
+        let identity = try XCTUnwrap(
+            TerminalFinderPageAnchor.identity(
+                forMatch: 0,
+                results: originalResults,
+                lines: original
+            )
+        )
+        let changed = [
+            TerminalLine(text: "before needle"),
+            TerminalLine(text: "target needle")
+        ]
+        let changedResults = TerminalSearchResults(lines: changed, query: "needle")
+
+        let anchor = try XCTUnwrap(
+            TerminalFinderPageAnchor.anchor(
+                for: identity,
+                results: changedResults,
+                lines: changed,
+                pageSize: 2
+            )
+        )
+        XCTAssertEqual(anchor.matchIndex, 1)
+        XCTAssertEqual(anchor.pageIndex, 0)
+    }
+
+    func testActiveMatchClearsAfterItsLineIsEvictedInsteadOfRetargeting() throws {
+        let original = [
+            TerminalLine(text: "evicted needle"),
+            TerminalLine(text: "survivor needle")
+        ]
+        let originalResults = TerminalSearchResults(lines: original, query: "needle")
+        let identity = try XCTUnwrap(
+            TerminalFinderPageAnchor.identity(
+                forMatch: 0,
+                results: originalResults,
+                lines: original
+            )
+        )
+        let remaining = [TerminalLine(text: "survivor needle")]
+        let remainingResults = TerminalSearchResults(lines: remaining, query: "needle")
+
+        XCTAssertNil(
+            TerminalFinderPageAnchor.anchor(
+                for: identity,
+                results: remainingResults,
+                lines: remaining,
+                pageSize: 2
+            )
+        )
+    }
+
+    func testFinderShortcutClassifierAcceptsOnlyExactCommandGVariants() {
+        XCTAssertEqual(
+            TerminalFinderShortcut.action(
+                character: "g",
+                modifiers: NSEvent.ModifierFlags.command
+            ),
+            .next
+        )
+        XCTAssertEqual(
+            TerminalFinderShortcut.action(
+                character: "G",
+                modifiers: NSEvent.ModifierFlags([.command, .shift])
+            ),
+            .previous
+        )
+        XCTAssertNil(
+            TerminalFinderShortcut.action(
+                character: "g",
+                modifiers: NSEvent.ModifierFlags([.command, .option])
+            )
+        )
+        XCTAssertNil(
+            TerminalFinderShortcut.action(
+                character: "g",
+                modifiers: NSEvent.ModifierFlags([.command, .shift, .control])
+            )
+        )
+    }
 }

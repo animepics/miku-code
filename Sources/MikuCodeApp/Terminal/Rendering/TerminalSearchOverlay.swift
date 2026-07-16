@@ -49,18 +49,13 @@ struct TerminalSearchOverlay: View {
             .onSubmit(onNext)
             .onExitCommand(perform: onClose)
             .onKeyPress { keyPress in
-                let modifiers = keyPress.modifiers.intersection([
-                    .command,
-                    .shift,
-                    .option,
-                    .control
-                ])
-                guard keyPress.characters.lowercased() == "g",
-                      modifiers == .command || modifiers == [.command, .shift]
-                else {
+                guard let action = TerminalFinderShortcut.action(
+                    character: keyPress.characters,
+                    modifiers: keyPress.modifiers
+                ) else {
                     return .ignored
                 }
-                if modifiers.contains(.shift) {
+                if action == .previous {
                     onPrevious()
                 } else {
                     onNext()

@@ -9,11 +9,13 @@ final class TerminalSessionModel: ObservableObject {
     @Published private(set) var isRunning = false
     @Published private(set) var isBracketedPasteEnabled = false
 
-    private var buffer = TerminalBuffer()
+    private var buffer = TerminalBuffer(columns: 80, rows: 24)
     private var lifecycle = TerminalSessionLifecycle()
     private var process: PTYProcess?
     private var generation = 0
     private var lastSize: (columns: Int, rows: Int)?
+    private var workingDirectory: String?
+    private var pendingWorkingDirectoryInput = Data()
     private let pendingOutput = PendingTerminalOutputQueue()
     private let persistence: TerminalSessionPersistence
     private let shell: String
@@ -33,15 +35,19 @@ final class TerminalSessionModel: ObservableObject {
         isBracketedPasteEnabled = false
         do {
             if let state = try persistence.load(shell: shell) {
-                buffer.restore(snapshot: state.snapshot)
                 lastSize = (state.columns, state.rows)
+                workingDirectory = state.workingDirectory
+                buffer.resize(columns: state.columns, rows: state.rows)
+                buffer.restore(snapshot: state.snapshot, cursorPosition: state.cursorPosition)
             } else {
+                lastSize = (80, 24)
+                workingDirectory = nil
                 buffer.reset()
+                buffer.resize(columns: 80, rows: 24)
                 if !persistence.hasShownWelcome() {
                     buffer.ingest(TerminalWelcomeBanner.text)
                     try? persistence.markWelcomeShown()
                 }
-                lastSize = (80, 24)
             }
             isBracketedPasteEnabled = buffer.isBracketedPasteEnabled
             publishSnapshot()
@@ -49,6 +55,8 @@ final class TerminalSessionModel: ObservableObject {
             reportPersistenceError("load", error: error)
             buffer.reset()
             lastSize = (80, 24)
+            workingDirectory = nil
+            buffer.resize(columns: 80, rows: 24)
             isBracketedPasteEnabled = buffer.isBracketedPasteEnabled
             publishSnapshot()
         }
@@ -61,6 +69,8 @@ final class TerminalSessionModel: ObservableObject {
                 shell: shell,
                 columns: launchSize.0,
                 rows: launchSize.1,
+                workingDirectory: workingDirectory ?? PTYProcess.defaultWorkingDirectory,
+                outputCapacity: { pendingOutput.availableCapacity },
                 onOutput: { [weak self] data in
                     if pendingOutput.append(data) {
                         Task { @MainActor [weak self] in
@@ -79,6 +89,7 @@ final class TerminalSessionModel: ObservableObject {
             )
             try lifecycle.start()
             process = launched
+            launched.resumeOutputReading()
             isRunning = true
             statusText = "LIVE · \(URL(fileURLWithPath: shell).lastPathComponent)"
         } catch {
@@ -99,6 +110,7 @@ final class TerminalSessionModel: ObservableObject {
         do {
             try lifecycle.validateInput(data)
             try process?.write(data)
+            updateWorkingDirectory(from: data)
         } catch {
             statusText = "INPUT ERROR"
             appendSystemMessage(error.localizedDescription)
@@ -125,6 +137,7 @@ final class TerminalSessionModel: ObservableObject {
         do {
             try lifecycle.validateResize(columns: columns, rows: rows)
             try process?.resize(columns: columns, rows: rows)
+            buffer.resize(columns: columns, rows: rows)
             lastSize = (columns, rows)
         } catch {
             statusText = "RESIZE ERROR"
@@ -159,6 +172,7 @@ final class TerminalSessionModel: ObservableObject {
 
     private func flushPendingOutput() {
         let batch = pendingOutput.takeAll()
+        process?.resumeOutputReading()
         guard !batch.chunks.isEmpty else {
             isBracketedPasteEnabled = batch.isBracketedPasteEnabled
             return
@@ -190,6 +204,49 @@ final class TerminalSessionModel: ObservableObject {
         publishSnapshot()
     }
 
+    private func updateWorkingDirectory(from data: Data) {
+        for byte in data {
+            if byte == 0x0D || byte == 0x0A {
+                updateWorkingDirectory(fromCompletedInput: pendingWorkingDirectoryInput)
+                pendingWorkingDirectoryInput.removeAll(keepingCapacity: true)
+                continue
+            }
+            if byte == 0x03 || byte == 0x1B {
+                pendingWorkingDirectoryInput.removeAll(keepingCapacity: true)
+                continue
+            }
+            guard byte >= 0x20, byte != 0x7F else { continue }
+            pendingWorkingDirectoryInput.append(byte)
+            if pendingWorkingDirectoryInput.count > Self.maximumTrackedInputBytes {
+                pendingWorkingDirectoryInput.removeAll(keepingCapacity: true)
+            }
+        }
+    }
+
+    private func updateWorkingDirectory(fromCompletedInput input: Data) {
+        guard let commandLine = String(data: input, encoding: .utf8) else { return }
+        let rawLine = commandLine.split(separator: ";", maxSplits: 1).first ?? Substring(commandLine)
+        let command = rawLine.trimmingCharacters(in: .whitespaces)
+        guard command == "cd" || command.hasPrefix("cd ") else { return }
+        let argument = command.dropFirst(2).trimmingCharacters(in: .whitespaces)
+        guard argument != "-" else { return }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let base = workingDirectory
+            ?? PTYProcess.defaultWorkingDirectory
+            ?? home
+        let target = argument.isEmpty ? home : String(argument)
+        let url = target.hasPrefix("/")
+            ? URL(fileURLWithPath: target)
+            : URL(fileURLWithPath: base).appendingPathComponent(target)
+        let standardized = url.standardizedFileURL
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(
+            atPath: standardized.path,
+            isDirectory: &isDirectory
+        ), isDirectory.boolValue else { return }
+        workingDirectory = standardized.path
+    }
+
     private func publishSnapshot() {
         snapshot = buffer.snapshot
         cursorPosition = buffer.cursorPosition
@@ -202,7 +259,9 @@ final class TerminalSessionModel: ObservableObject {
                 shell: shell,
                 columns: size.columns,
                 rows: size.rows,
-                snapshot: buffer.snapshot
+                snapshot: buffer.persistenceSnapshot,
+                cursorPosition: buffer.persistenceCursorPosition,
+                workingDirectory: workingDirectory
             ))
         } catch {
             reportPersistenceError("save", error: error)
@@ -222,6 +281,8 @@ final class TerminalSessionModel: ObservableObject {
         }
         return "/bin/zsh"
     }
+
+    private static let maximumTrackedInputBytes = 4 * 1024
 }
 
 struct PendingTerminalOutputBatch: Sendable {
@@ -231,8 +292,6 @@ struct PendingTerminalOutputBatch: Sendable {
 }
 
 final class PendingTerminalOutputQueue: @unchecked Sendable {
-    private let maximumByteCount: Int
-
     private let lock = NSLock()
     private var chunks: [Data] = []
     private var byteCount = 0
@@ -241,6 +300,14 @@ final class PendingTerminalOutputQueue: @unchecked Sendable {
 
     init(maximumByteCount: Int = 1024 * 1024) {
         self.maximumByteCount = max(1, maximumByteCount)
+    }
+
+    private let maximumByteCount: Int
+
+    var availableCapacity: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return maximumByteCount - byteCount
     }
 
     func reset(bracketedPasteEnabled: Bool = false) {
@@ -258,21 +325,10 @@ final class PendingTerminalOutputQueue: @unchecked Sendable {
         defer { lock.unlock() }
 
         let wasEmpty = byteCount == 0
+        guard data.count <= maximumByteCount - byteCount else { return false }
         protocolState.consume(data)
-        if data.count >= maximumByteCount {
-            chunks = [Data(data.suffix(maximumByteCount))]
-            byteCount = maximumByteCount
-            hasDiscontinuity = hasDiscontinuity || data.count > maximumByteCount || !wasEmpty
-            return wasEmpty
-        }
-
         chunks.append(data)
         byteCount += data.count
-        let droppedByteCount = byteCount - maximumByteCount
-        if droppedByteCount > 0 {
-            hasDiscontinuity = true
-            dropOldestBytes(droppedByteCount)
-        }
         return wasEmpty
     }
 
@@ -289,28 +345,6 @@ final class PendingTerminalOutputQueue: @unchecked Sendable {
         byteCount = 0
         hasDiscontinuity = false
         return batch
-    }
-
-    private func dropOldestBytes(_ count: Int) {
-        guard count > 0 else { return }
-
-        var remainingCount = count
-        var droppedChunkCount = 0
-        while droppedChunkCount < chunks.count {
-            let chunkByteCount = chunks[droppedChunkCount].count
-            guard remainingCount >= chunkByteCount else { break }
-            remainingCount -= chunkByteCount
-            byteCount -= chunkByteCount
-            droppedChunkCount += 1
-        }
-
-        if droppedChunkCount > 0 {
-            chunks.removeFirst(droppedChunkCount)
-        }
-        if remainingCount > 0 {
-            chunks[0] = Data(chunks[0].dropFirst(remainingCount))
-            byteCount -= remainingCount
-        }
     }
 }
 

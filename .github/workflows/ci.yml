@@ -26,3 +26,11 @@ jobs:
 
       - name: Test with warnings as errors
         run: swift test -Xswiftc -warnings-as-errors
+
+      - name: Package and validate app bundle
+        run: |
+          ./scripts/build-app.sh release
+          test -x build/MikuCode.app/Contents/MacOS/MikuCodeApp
+          test -f build/MikuCode.app/Contents/Resources/MikuCodeIcon.icns
+          plutil -lint build/MikuCode.app/Contents/Info.plist
+          codesign --verify --deep --strict build/MikuCode.app

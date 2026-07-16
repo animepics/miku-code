@@ -8,7 +8,7 @@ struct TerminalANSIParser: Sendable {
         case restoreCursor
         case bracketedPaste(enabled: Bool)
         case malformed
-        case csi(parameters: [Int], final: UInt8)
+        case csi(parameters: [Int], final: UInt8, isPrivate: Bool)
     }
 
     private enum State: Sendable {
@@ -24,6 +24,8 @@ struct TerminalANSIParser: Sendable {
 
     private var state = State.ground
     private var csiBytes: [UInt8] = []
+
+    var isGround: Bool { state == .ground }
 
     mutating func reset() {
         state = .ground
@@ -96,15 +98,21 @@ struct TerminalANSIParser: Sendable {
     }
 
     private mutating func consumeCSI(_ byte: UInt8) -> Event? {
+        if byte == 0x1B {
+            csiBytes.removeAll(keepingCapacity: true)
+            state = .escape
+            return nil
+        }
         if (0x40 ... 0x7E).contains(byte) {
             let parameters = Self.parseParameters(csiBytes)
+            let isPrivate = csiBytes.first == 0x3F
             state = .ground
             if (byte == 0x68 || byte == 0x6C),
                csiBytes.first == 0x3F,
                parameters.contains(2004) {
                 return .bracketedPaste(enabled: byte == 0x68)
             }
-            return .csi(parameters: parameters, final: byte)
+            return .csi(parameters: parameters, final: byte, isPrivate: isPrivate)
         }
         if csiBytes.count < 64 {
             csiBytes.append(byte)

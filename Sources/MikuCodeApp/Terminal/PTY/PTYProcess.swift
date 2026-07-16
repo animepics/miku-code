@@ -3,13 +3,14 @@ import Dispatch
 import Foundation
 
 final class PTYProcess: @unchecked Sendable {
+    typealias OutputCapacityHandler = @Sendable () -> Int
     typealias OutputHandler = @Sendable (Data) -> Void
     typealias ExitHandler = @Sendable (Int32) -> Void
     typealias InputErrorHandler = @Sendable (TerminalSessionError) -> Void
     typealias WriteOperation = @Sendable (Int32, UnsafeRawBufferPointer) -> PTYWriteResult
 
     static let outboundCapacity = 1_048_576
-    private static let defaultWorkingDirectory: String? = {
+    static let defaultWorkingDirectory: String? = {
         let desktop = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Desktop", isDirectory: true)
         return FileManager.default.fileExists(atPath: desktop.path) ? desktop.path : nil
@@ -30,6 +31,7 @@ final class PTYProcess: @unchecked Sendable {
     private let readSource: any DispatchSourceRead
     private let writeSource: any DispatchSourceWrite
     private let onOutput: OutputHandler
+    private let outputCapacity: OutputCapacityHandler
     private let onExit: ExitHandler
     private let onInputError: InputErrorHandler
     private let inputChannel: PTYInputChannel
@@ -38,12 +40,14 @@ final class PTYProcess: @unchecked Sendable {
     private var pendingInput = PTYOutboundBuffer(capacity: PTYProcess.outboundCapacity)
     private var writeSourceResumed = false
     private var writeSourceCancelled = false
+    private var readSourceResumed = true
 
     static func launch(
         shell: String,
         columns: Int = 80,
         rows: Int = 24,
         workingDirectory: String? = defaultWorkingDirectory,
+        outputCapacity: @escaping OutputCapacityHandler = { .max },
         onOutput: @escaping OutputHandler,
         onExit: @escaping ExitHandler,
         onInputError: @escaping InputErrorHandler = { _ in }
@@ -115,6 +119,7 @@ final class PTYProcess: @unchecked Sendable {
             processID: pid,
             masterFileDescriptor: master,
             onOutput: onOutput,
+            outputCapacity: outputCapacity,
             onExit: onExit,
             onInputError: onInputError,
             writeOperation: Self.systemWrite
@@ -125,6 +130,7 @@ final class PTYProcess: @unchecked Sendable {
         processID: pid_t,
         masterFileDescriptor: Int32,
         onOutput: @escaping OutputHandler,
+        outputCapacity: @escaping OutputCapacityHandler,
         onExit: @escaping ExitHandler,
         onInputError: @escaping InputErrorHandler,
         writeOperation: @escaping WriteOperation
@@ -132,6 +138,7 @@ final class PTYProcess: @unchecked Sendable {
         self.processID = processID
         self.masterFileDescriptor = masterFileDescriptor
         self.onOutput = onOutput
+        self.outputCapacity = outputCapacity
         self.onExit = onExit
         self.onInputError = onInputError
         inputChannel = PTYInputChannel(
@@ -193,6 +200,14 @@ final class PTYProcess: @unchecked Sendable {
         stopAndDrain()
     }
 
+    func resumeOutputReading() {
+        syncOnQueue {
+            guard !readSourceResumed else { return }
+            readSource.resume()
+            readSourceResumed = true
+        }
+    }
+
     func stopAndDrain() {
         state.lock.lock()
         let shouldStop = state.isActive
@@ -240,7 +255,11 @@ final class PTYProcess: @unchecked Sendable {
 
     private func drainAvailableOutput(whileInactive: Bool) {
         while whileInactive || isProcessActive {
-            let capacity = readBuffer.count
+            let capacity = min(readBuffer.count, max(0, outputCapacity()))
+            guard capacity > 0 else {
+                suspendReadSource()
+                return
+            }
             let count = Darwin.read(masterFileDescriptor, &readBuffer, capacity)
             if count > 0 {
                 onOutput(Data(readBuffer[0 ..< count]))
@@ -344,7 +363,19 @@ final class PTYProcess: @unchecked Sendable {
         }
         writeSource.cancel()
         writeSourceCancelled = true
-        readSource.cancel()
+        if readSourceResumed {
+            readSource.cancel()
+        } else {
+            readSource.resume()
+            readSourceResumed = true
+            readSource.cancel()
+        }
+    }
+
+    private func suspendReadSource() {
+        guard readSourceResumed else { return }
+        readSource.suspend()
+        readSourceResumed = false
     }
 
     private static let systemWrite: WriteOperation = { fileDescriptor, buffer in

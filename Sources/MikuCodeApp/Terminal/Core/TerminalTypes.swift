@@ -1,6 +1,6 @@
 import Foundation
 
-struct TerminalCursor: Equatable, Sendable {
+struct TerminalCursor: Codable, Equatable, Sendable {
     let line: Int
     let column: Int
 
