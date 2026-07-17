@@ -198,7 +198,12 @@ final class PTYProcess: @unchecked Sendable {
             beforeInputDrain()
             let delivery = try drainPendingInput(throwWhenInactive: true)
             if delivery == .queued {
-                pendingDeliveryToken = deliveryToken
+                if let deliveryToken {
+                    pendingDeliveryToken = deliveryToken
+                }
+            } else if let pendingDeliveryToken {
+                self.pendingDeliveryToken = nil
+                onInputDelivered(pendingDeliveryToken)
             }
             return delivery
         }
