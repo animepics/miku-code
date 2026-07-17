@@ -188,6 +188,7 @@ struct AgentWorkspaceView: View {
         .padding(20)
         .background(AgentWorkspacePalette.header)
         .overlay(alignment: .top) { Rectangle().fill(AgentWorkspacePalette.rim).frame(height: 1) }
+        .disabled(!workspace.isComposerInteractionEnabled)
     }
 
     private var embeddedTerminal: some View {

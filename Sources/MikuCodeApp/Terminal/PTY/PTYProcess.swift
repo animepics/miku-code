@@ -196,7 +196,15 @@ final class PTYProcess: @unchecked Sendable {
             guard isProcessActive else { throw TerminalSessionError.notRunning }
             try pendingInput.enqueue(data)
             beforeInputDrain()
-            let delivery = try drainPendingInput(throwWhenInactive: true)
+            let delivery: TerminalInputDelivery
+            do {
+                delivery = try drainPendingInput(throwWhenInactive: true)
+            } catch let error as TerminalSessionError {
+                if pendingDeliveryToken != nil {
+                    reportInputError(error)
+                }
+                throw error
+            }
             if delivery == .queued {
                 if let deliveryToken {
                     pendingDeliveryToken = deliveryToken

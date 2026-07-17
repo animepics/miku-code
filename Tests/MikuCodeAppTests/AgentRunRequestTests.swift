@@ -70,6 +70,7 @@ final class AgentRunRequestTests: XCTestCase {
         XCTAssertTrue(workspace.submittedPrompts.isEmpty)
         XCTAssertEqual(workspace.pendingPrompt?.text, "wait for capacity")
         XCTAssertTrue(workspace.isAwaitingPromptDelivery)
+        XCTAssertFalse(workspace.isComposerInteractionEnabled)
 
         let token = try XCTUnwrap(workspace.pendingPromptDeliveryToken)
         terminal.onInputDeliveryUpdate?(.delivered(token))
@@ -77,6 +78,7 @@ final class AgentRunRequestTests: XCTestCase {
         XCTAssertEqual(workspace.submittedPrompts.map(\.text), ["wait for capacity"])
         XCTAssertNil(workspace.pendingPrompt)
         XCTAssertFalse(workspace.isAwaitingPromptDelivery)
+        XCTAssertTrue(workspace.isComposerInteractionEnabled)
     }
 
     func testQueuedPromptIsRestoredWhenTerminalRejectsItLater() throws {
@@ -91,11 +93,17 @@ final class AgentRunRequestTests: XCTestCase {
 
         workspace.submit(to: terminal)
         let token = try XCTUnwrap(workspace.pendingPromptDeliveryToken)
+        workspace.provider = .claude
+        workspace.approval = .auto
+        workspace.prompt = "new draft"
         terminal.onInputDeliveryUpdate?(.failed(token, .systemCall("write", EIO)))
 
         XCTAssertTrue(workspace.submittedPrompts.isEmpty)
         XCTAssertNil(workspace.pendingPrompt)
         XCTAssertEqual(workspace.prompt, "retry after failure")
+        XCTAssertEqual(workspace.provider, .codex)
+        XCTAssertEqual(workspace.approval, .accept)
+        XCTAssertTrue(workspace.isComposerInteractionEnabled)
         XCTAssertEqual(workspace.submissionError, "The queued prompt was not delivered.")
     }
 

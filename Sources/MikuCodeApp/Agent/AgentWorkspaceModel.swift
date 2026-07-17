@@ -147,6 +147,10 @@ final class AgentWorkspaceModel: ObservableObject {
         pendingPrompt != nil
     }
 
+    var isComposerInteractionEnabled: Bool {
+        pendingPrompt == nil
+    }
+
     private func receiveInputDelivery(_ update: TerminalInputDeliveryUpdate) {
         guard let pendingPrompt else { return }
         switch update {
@@ -165,10 +169,12 @@ final class AgentWorkspaceModel: ObservableObject {
     }
 
     private func failPendingPrompt(_ pendingPrompt: AgentPrompt) {
-            self.pendingPrompt = nil
-            pendingPromptDeliveryToken = nil
-            prompt = prompt.isEmpty ? pendingPrompt.text : prompt
-            submissionError = "The queued prompt was not delivered."
+        self.pendingPrompt = nil
+        pendingPromptDeliveryToken = nil
+        provider = pendingPrompt.provider
+        approval = pendingPrompt.approval
+        prompt = pendingPrompt.text
+        submissionError = "The queued prompt was not delivered."
     }
 }
 

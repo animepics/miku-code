@@ -118,6 +118,39 @@ final class PTYProcessTests: XCTestCase {
         XCTAssertEqual(observedError.value, .systemCall("write", EIO))
     }
 
+    func testSynchronousFailureAfterQueuedAgentInputReportsQueuedToken() throws {
+        let inputFailure = expectation(description: "queued agent token receives synchronous failure")
+        let observedToken = LockedValue<UUID>()
+        let writeAttempts = PTYWriteAttemptCounter()
+        let process = try PTYProcess.launch(
+            shell: "/bin/sh",
+            onOutput: { _ in },
+            onExit: { _ in },
+            onInputError: { deliveryToken, _ in
+                if let deliveryToken {
+                    observedToken.set(deliveryToken)
+                    inputFailure.fulfill()
+                }
+            },
+            writeOperation: { _, _ in
+                writeAttempts.next() == 1 ? .wouldBlock : .failed(EIO)
+            }
+        )
+        defer { process.stop() }
+        let agentToken = UUID()
+
+        XCTAssertEqual(
+            try process.write(Data("echo queued\\n".utf8), deliveryToken: agentToken),
+            .queued
+        )
+        XCTAssertThrowsError(try process.write(Data("echo raw\\n".utf8))) { error in
+            XCTAssertEqual(error as? TerminalSessionError, .systemCall("write", EIO))
+        }
+        wait(for: [inputFailure], timeout: 5)
+
+        XCTAssertEqual(observedToken.value, agentToken)
+    }
+
     func testLargeFramedPasteArrivesInOrderThroughPTYBackpressure() throws {
         let payload = Data(repeating: 0x41, count: 64 * 1024)
         var framedPaste = Data([0x1B, 0x5B, 0x32, 0x30, 0x30, 0x7E])
