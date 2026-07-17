@@ -44,6 +44,16 @@ final class TerminalSessionModelTests: XCTestCase {
         XCTAssertNotEqual(session.statusText, "INPUT ERROR")
     }
 
+    func testSubmitReportsFailureWhenSessionIsNotRunning() {
+        let session = TerminalSessionModel(
+            persistence: TerminalSessionPersistence(url: nil),
+            shell: "/bin/sh"
+        )
+
+        XCTAssertFalse(session.submit("echo unavailable"))
+        XCTAssertEqual(session.statusText, "INPUT ERROR")
+    }
+
     func testNewSessionStartsInDesktopDirectory() async throws {
         let desktopPath = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Desktop", isDirectory: true)

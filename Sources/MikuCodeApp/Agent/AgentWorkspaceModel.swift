@@ -89,8 +89,7 @@ struct LocalPTYAgentRunner {
 
     func start(_ request: AgentRunRequest) -> Bool {
         guard terminalSession.isRunning else { return false }
-        terminalSession.submit(request.shellCommand)
-        return true
+        return terminalSession.submit(request.shellCommand)
     }
 }
 
@@ -112,7 +111,9 @@ final class AgentWorkspaceModel: ObservableObject {
             return
         }
         guard LocalPTYAgentRunner(terminalSession: terminalSession).start(request) else {
-            submissionError = "The local terminal is still opening."
+            submissionError = terminalSession.isRunning
+                ? "The local terminal could not accept this prompt."
+                : "The local terminal is still opening."
             return
         }
         submittedPrompts.append(AgentPrompt(provider: provider, approval: approval, text: text))

@@ -78,11 +78,18 @@ struct AgentWorkspaceView: View {
             VStack(alignment: .leading, spacing: 16) {
                 if workspace.submittedPrompts.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("What are we building?")
-                            .font(.system(size: 21, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.white)
-                        Text("Choose an agent, set its permission mode, then describe the task.")
-                            .font(.system(size: 13, design: .rounded))
+                        Text("""
+                        M   M III K  K U  U  / CCCC  OOO  DDD  EEEE
+                        MM MM  I  K K  U  U  / C    O   O D  D E
+                        M M M  I  KK   U  U  / C    O   O D  D EEE
+                        M   M  I  K K  U  U  / C    O   O D  D E
+                        M   M III K  K  UU   / CCCC  OOO  DDD  EEEE
+                        """)
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(AgentWorkspacePalette.teal)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Text("local coding agent desktop")
+                            .font(.system(size: 12, design: .rounded))
                             .foregroundStyle(AgentWorkspacePalette.muted)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -229,12 +236,12 @@ private struct AgentWorkspacePill: View {
 }
 
 private enum AgentWorkspacePalette {
-    static let surface = Color(red: 0.045, green: 0.060, blue: 0.090)
-    static let header = Color(red: 0.060, green: 0.078, blue: 0.112)
-    static let composer = Color(red: 0.075, green: 0.098, blue: 0.136)
-    static let message = Color.white.opacity(0.065)
-    static let control = Color.white.opacity(0.075)
-    static let rim = Color.white.opacity(0.12)
-    static let muted = Color.white.opacity(0.56)
-    static let teal = Color(red: 0.35, green: 0.88, blue: 0.86)
+    static let surface = Color(red: 0.026, green: 0.073, blue: 0.122)
+    static let header = Color(red: 0.040, green: 0.105, blue: 0.166)
+    static let composer = Color(red: 0.055, green: 0.130, blue: 0.196)
+    static let message = Color(red: 0.100, green: 0.255, blue: 0.350).opacity(0.18)
+    static let control = Color(red: 0.310, green: 0.700, blue: 0.890).opacity(0.16)
+    static let rim = Color(red: 0.340, green: 0.760, blue: 0.960).opacity(0.28)
+    static let muted = Color(red: 0.710, green: 0.840, blue: 0.940).opacity(0.70)
+    static let teal = Color(red: 0.390, green: 0.820, blue: 0.990)
 }

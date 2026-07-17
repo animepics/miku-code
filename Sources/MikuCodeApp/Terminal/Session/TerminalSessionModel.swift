@@ -98,8 +98,9 @@ final class TerminalSessionModel: ObservableObject {
         }
     }
 
-    func submit(_ line: String) {
-        sendRawInput(Data((line + "\n").utf8))
+    @discardableResult
+    func submit(_ line: String) -> Bool {
+        writeInput(Data((line + "\n").utf8))
     }
 
     func interrupt() {
@@ -107,13 +108,24 @@ final class TerminalSessionModel: ObservableObject {
     }
 
     func sendRawInput(_ data: Data) {
+        _ = writeInput(data)
+    }
+
+    private func writeInput(_ data: Data) -> Bool {
         do {
             try lifecycle.validateInput(data)
-            try process?.write(data)
+            guard let process else {
+                statusText = "INPUT ERROR"
+                appendSystemMessage("Terminal process is unavailable.")
+                return false
+            }
+            try process.write(data)
             updateWorkingDirectory(from: data)
+            return true
         } catch {
             statusText = "INPUT ERROR"
             appendSystemMessage(error.localizedDescription)
+            return false
         }
     }
 
