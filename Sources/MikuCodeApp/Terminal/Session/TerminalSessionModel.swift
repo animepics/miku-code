@@ -8,6 +8,7 @@ final class TerminalSessionModel: ObservableObject {
     @Published private(set) var statusText = "STOPPED"
     @Published private(set) var isRunning = false
     @Published private(set) var isBracketedPasteEnabled = false
+    var onInputDeliveryUpdate: ((TerminalInputDeliveryUpdate) -> Void)?
 
     private var buffer = TerminalBuffer(columns: 80, rows: 24)
     private var lifecycle = TerminalSessionLifecycle()
@@ -91,6 +92,12 @@ final class TerminalSessionModel: ObservableObject {
                         guard self?.generation == currentGeneration else { return }
                         self?.didReceiveInputError(error)
                     }
+                },
+                onInputDelivered: { [weak self] in
+                    Task { @MainActor [weak self] in
+                        guard self?.generation == currentGeneration else { return }
+                        self?.didDeliverQueuedInput()
+                    }
                 }
             )
             try lifecycle.start()
@@ -106,6 +113,10 @@ final class TerminalSessionModel: ObservableObject {
 
     @discardableResult
     func submit(_ line: String) -> Bool {
+        writeInput(Data((line + "\n").utf8)) != nil
+    }
+
+    func submitAgentCommand(_ line: String) -> TerminalInputDelivery? {
         writeInput(Data((line + "\n").utf8))
     }
 
@@ -117,21 +128,21 @@ final class TerminalSessionModel: ObservableObject {
         _ = writeInput(data)
     }
 
-    private func writeInput(_ data: Data) -> Bool {
+    private func writeInput(_ data: Data) -> TerminalInputDelivery? {
         do {
             try lifecycle.validateInput(data)
             guard let process else {
                 statusText = "INPUT ERROR"
                 appendSystemMessage("Terminal process is unavailable.")
-                return false
+                return nil
             }
-            try process.write(data)
+            let delivery = try process.write(data)
             updateWorkingDirectory(from: data)
-            return true
+            return delivery
         } catch {
             statusText = "INPUT ERROR"
             appendSystemMessage(error.localizedDescription)
-            return false
+            return nil
         }
     }
 
@@ -186,6 +197,7 @@ final class TerminalSessionModel: ObservableObject {
         isRunning = false
         isBracketedPasteEnabled = false
         statusText = "STOPPED"
+        onInputDeliveryUpdate?(.failed(.notRunning))
     }
 
     private func flushPendingOutput() {
@@ -212,12 +224,18 @@ final class TerminalSessionModel: ObservableObject {
         statusText = status == 0 ? "EXITED" : "EXIT \(status)"
         appendSystemMessage("Shell exited with status \(status).")
         saveSession()
+        onInputDeliveryUpdate?(.failed(.notRunning))
     }
 
     private func didReceiveInputError(_ error: TerminalSessionError) {
         guard isRunning else { return }
         statusText = "INPUT ERROR"
         appendSystemMessage(error.localizedDescription)
+        onInputDeliveryUpdate?(.failed(error))
+    }
+
+    private func didDeliverQueuedInput() {
+        onInputDeliveryUpdate?(.delivered)
     }
 
     private func appendSystemMessage(_ message: String) {
@@ -307,6 +325,11 @@ final class TerminalSessionModel: ObservableObject {
     }
 
     private static let maximumTrackedInputBytes = 4 * 1024
+}
+
+enum TerminalInputDeliveryUpdate: Equatable {
+    case delivered
+    case failed(TerminalSessionError)
 }
 
 struct PendingTerminalOutputBatch: Sendable {

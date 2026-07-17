@@ -243,11 +243,14 @@ final class MikuPanel: NSPanel {
         if isTerminalPresented, let action = TerminalWorkspaceShortcut.action(for: event) {
             switch action {
             case .newTab:
-                onNewTab?()
+                guard let onNewTab else { return super.performKeyEquivalent(with: event) }
+                onNewTab()
             case .splitRight:
-                onSplitRight?()
+                guard let onSplitRight else { return super.performKeyEquivalent(with: event) }
+                onSplitRight()
             case .splitBottom:
-                onSplitBottom?()
+                guard let onSplitBottom else { return super.performKeyEquivalent(with: event) }
+                onSplitBottom()
             }
             return true
         }

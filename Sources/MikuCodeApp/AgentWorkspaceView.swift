@@ -76,7 +76,7 @@ struct AgentWorkspaceView: View {
     private var conversation: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                if workspace.submittedPrompts.isEmpty {
+                if workspace.submittedPrompts.isEmpty, workspace.pendingPrompt == nil {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("""
                         M   M III K  K U  U  / CCCC  OOO  DDD  EEEE
@@ -109,11 +109,16 @@ struct AgentWorkspaceView: View {
                         .background(AgentWorkspacePalette.message)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
-                    HStack(spacing: 8) {
+                    if let prompt = workspace.pendingPrompt {
+                        AgentPromptCard(prompt: prompt, status: "waiting for terminal capacity")
+                    }
+                    if !workspace.submittedPrompts.isEmpty {
+                        HStack(spacing: 8) {
                         Circle().fill(AgentWorkspacePalette.teal).frame(width: 6, height: 6)
                         Text("Running in the integrated terminal")
                             .font(.system(size: 11, weight: .medium, design: .rounded))
                             .foregroundStyle(AgentWorkspacePalette.muted)
+                        }
                     }
                 }
                 if let error = workspace.submissionError {
@@ -207,6 +212,7 @@ struct AgentWorkspaceView: View {
     private var canSubmit: Bool {
         terminalSession.isRunning
             && workspace.provider.supportsApproval
+            && !workspace.isAwaitingPromptDelivery
             && !workspace.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -214,6 +220,26 @@ struct AgentWorkspaceView: View {
         guard canSubmit else { return }
         workspace.submit(to: terminalSession)
         onTerminalFocus()
+    }
+}
+
+private struct AgentPromptCard: View {
+    let prompt: AgentPrompt
+    let status: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("you · \(prompt.provider.title) · \(status)")
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundStyle(AgentWorkspacePalette.teal)
+            Text(prompt.text)
+                .font(.system(size: 14, design: .rounded))
+                .foregroundStyle(.white)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AgentWorkspacePalette.message)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 }
 

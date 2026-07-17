@@ -87,20 +87,30 @@ struct AgentRunRequest: Equatable {
 struct LocalPTYAgentRunner {
     let terminalSession: TerminalSessionModel
 
-    func start(_ request: AgentRunRequest) -> Bool {
-        guard terminalSession.isRunning else { return false }
-        return terminalSession.submit(request.shellCommand)
+    func start(_ request: AgentRunRequest) -> TerminalInputDelivery? {
+        guard terminalSession.isRunning else { return nil }
+        return terminalSession.submitAgentCommand(request.shellCommand)
     }
 }
 
 @MainActor
 final class AgentWorkspaceModel: ObservableObject {
+    typealias RequestStarter = (TerminalSessionModel, AgentRunRequest) -> TerminalInputDelivery?
+
     @Published var provider = AgentProvider.codex
     @Published var approval = AgentApproval.accept
     @Published var prompt = ""
     @Published private(set) var submittedPrompts: [AgentPrompt] = []
+    @Published private(set) var pendingPrompt: AgentPrompt?
     @Published var isTerminalPresented = false
     @Published private(set) var submissionError: String?
+    private let startRequest: RequestStarter
+
+    init(startRequest: @escaping RequestStarter = { terminalSession, request in
+        LocalPTYAgentRunner(terminalSession: terminalSession).start(request)
+    }) {
+        self.startRequest = startRequest
+    }
 
     func submit(to terminalSession: TerminalSessionModel) {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -110,16 +120,43 @@ final class AgentWorkspaceModel: ObservableObject {
                 : "This provider is not available in the current workspace."
             return
         }
-        guard LocalPTYAgentRunner(terminalSession: terminalSession).start(request) else {
+        terminalSession.onInputDeliveryUpdate = { [weak self] update in
+            self?.receiveInputDelivery(update)
+        }
+        let agentPrompt = AgentPrompt(provider: provider, approval: approval, text: text)
+        guard let delivery = startRequest(terminalSession, request) else {
             submissionError = terminalSession.isRunning
                 ? "The local terminal could not accept this prompt."
                 : "The local terminal is still opening."
             return
         }
-        submittedPrompts.append(AgentPrompt(provider: provider, approval: approval, text: text))
+        switch delivery {
+        case .delivered:
+            submittedPrompts.append(agentPrompt)
+        case .queued:
+            pendingPrompt = agentPrompt
+        }
         prompt = ""
         submissionError = nil
         isTerminalPresented = true
+    }
+
+    var isAwaitingPromptDelivery: Bool {
+        pendingPrompt != nil
+    }
+
+    private func receiveInputDelivery(_ update: TerminalInputDeliveryUpdate) {
+        guard let pendingPrompt else { return }
+        switch update {
+        case .delivered:
+            submittedPrompts.append(pendingPrompt)
+            self.pendingPrompt = nil
+            submissionError = nil
+        case .failed:
+            self.pendingPrompt = nil
+            prompt = prompt.isEmpty ? pendingPrompt.text : prompt
+            submissionError = "The queued prompt was not delivered."
+        }
     }
 }
 

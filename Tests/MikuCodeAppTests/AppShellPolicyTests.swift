@@ -183,6 +183,30 @@ final class AppShellPolicyTests: XCTestCase {
         XCTAssertNil(coordinator.panel.onSplitBottom)
     }
 
+    func testAgentPanelDoesNotConsumeWorkspaceShortcutsWithoutHandlers() throws {
+        let panel = MikuPanel(
+            contentRect: CGRect(x: 0, y: 0, width: 640, height: 480),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isTerminalPresented = true
+        let commandT = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: .command,
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            characters: "t",
+            charactersIgnoringModifiers: "t",
+            isARepeat: false,
+            keyCode: 17
+        ))
+
+        XCTAssertFalse(panel.performKeyEquivalent(with: commandT))
+    }
+
     func testCommandWRoutesToCloseWithoutClosingPanel() throws {
         let panel = MikuPanel(
             contentRect: CGRect(x: 0, y: 0, width: 640, height: 480),

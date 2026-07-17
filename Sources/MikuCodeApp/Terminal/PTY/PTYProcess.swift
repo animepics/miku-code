@@ -7,6 +7,8 @@ final class PTYProcess: @unchecked Sendable {
     typealias OutputHandler = @Sendable (Data) -> Void
     typealias ExitHandler = @Sendable (Int32) -> Void
     typealias InputErrorHandler = @Sendable (TerminalSessionError) -> Void
+    typealias InputDeliveredHandler = @Sendable () -> Void
+    typealias BeforeInputDrainHandler = @Sendable () -> Void
     typealias WriteOperation = @Sendable (Int32, UnsafeRawBufferPointer) -> PTYWriteResult
 
     static let outboundCapacity = 1_048_576
@@ -34,6 +36,8 @@ final class PTYProcess: @unchecked Sendable {
     private let outputCapacity: OutputCapacityHandler
     private let onExit: ExitHandler
     private let onInputError: InputErrorHandler
+    private let onInputDelivered: InputDeliveredHandler
+    private let beforeInputDrain: BeforeInputDrainHandler
     private let inputChannel: PTYInputChannel
     private let state = PTYProcessState()
     private var readBuffer = [UInt8](repeating: 0, count: 8_192)
@@ -51,6 +55,8 @@ final class PTYProcess: @unchecked Sendable {
         onOutput: @escaping OutputHandler,
         onExit: @escaping ExitHandler,
         onInputError: @escaping InputErrorHandler = { _ in },
+        onInputDelivered: @escaping InputDeliveredHandler = {},
+        beforeInputDrain: @escaping BeforeInputDrainHandler = {},
         writeOperation: WriteOperation? = nil
     ) throws -> PTYProcess {
         guard let shellPath = strdup(shell),
@@ -123,6 +129,8 @@ final class PTYProcess: @unchecked Sendable {
             outputCapacity: outputCapacity,
             onExit: onExit,
             onInputError: onInputError,
+            onInputDelivered: onInputDelivered,
+            beforeInputDrain: beforeInputDrain,
             writeOperation: writeOperation ?? Self.systemWrite
         )
     }
@@ -134,6 +142,8 @@ final class PTYProcess: @unchecked Sendable {
         outputCapacity: @escaping OutputCapacityHandler,
         onExit: @escaping ExitHandler,
         onInputError: @escaping InputErrorHandler,
+        onInputDelivered: @escaping InputDeliveredHandler,
+        beforeInputDrain: @escaping BeforeInputDrainHandler,
         writeOperation: @escaping WriteOperation
     ) {
         self.processID = processID
@@ -142,6 +152,8 @@ final class PTYProcess: @unchecked Sendable {
         self.outputCapacity = outputCapacity
         self.onExit = onExit
         self.onInputError = onInputError
+        self.onInputDelivered = onInputDelivered
+        self.beforeInputDrain = beforeInputDrain
         inputChannel = PTYInputChannel(
             ownedFileDescriptor: masterFileDescriptor,
             writeOperation: writeOperation
@@ -172,13 +184,15 @@ final class PTYProcess: @unchecked Sendable {
         stopAndDrain()
     }
 
-    func write(_ data: Data) throws {
+    @discardableResult
+    func write(_ data: Data) throws -> TerminalInputDelivery {
         guard !data.isEmpty else { throw TerminalSessionError.emptyInput }
 
-        try syncOnQueue {
+        return try syncOnQueue {
             guard isProcessActive else { throw TerminalSessionError.notRunning }
             try pendingInput.enqueue(data)
-            try drainPendingInput()
+            beforeInputDrain()
+            return try drainPendingInput(throwWhenInactive: true)
         }
     }
 
@@ -308,17 +322,19 @@ final class PTYProcess: @unchecked Sendable {
         }
     }
 
-    private func syncOnQueue(_ work: () throws -> Void) rethrows {
+    private func syncOnQueue<T>(_ work: () throws -> T) rethrows -> T {
         if DispatchQueue.getSpecific(key: queueKey) != nil {
-            try work()
+            return try work()
         } else {
-            try queue.sync(execute: work)
+            return try queue.sync(execute: work)
         }
     }
 
     private func drainPendingInputFromWriteSource() {
         do {
-            try drainPendingInput()
+            if try drainPendingInput(throwWhenInactive: false) == .delivered {
+                onInputDelivered()
+            }
         } catch let error as TerminalSessionError {
             onInputError(error)
         } catch {
@@ -326,10 +342,13 @@ final class PTYProcess: @unchecked Sendable {
         }
     }
 
-    private func drainPendingInput() throws {
+    private func drainPendingInput(
+        throwWhenInactive: Bool
+    ) throws -> TerminalInputDelivery {
         guard isProcessActive else {
             pendingInput.removeAll()
-            return
+            if throwWhenInactive { throw TerminalSessionError.notRunning }
+            return .queued
         }
         do {
             let result = try pendingInput.drain { [inputChannel] data in
@@ -339,8 +358,10 @@ final class PTYProcess: @unchecked Sendable {
             }
             if result == .wouldBlock {
                 resumeWriteSource()
+                return .queued
             } else {
                 suspendWriteSource()
+                return .delivered
             }
         } catch let error as TerminalSessionError {
             pendingInput.removeAll()
@@ -426,6 +447,11 @@ enum PTYWriteResult: Equatable, Sendable {
     case interrupted
     case wouldBlock
     case failed(Int32)
+}
+
+enum TerminalInputDelivery: Equatable, Sendable {
+    case delivered
+    case queued
 }
 
 struct PTYOutboundBuffer: Sendable {

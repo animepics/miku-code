@@ -54,4 +54,42 @@ final class AgentRunRequestTests: XCTestCase {
         XCTAssertTrue(workspace.submittedPrompts.isEmpty)
         XCTAssertEqual(workspace.submissionError, "The local terminal is still opening.")
     }
+
+    func testQueuedPromptIsRecordedOnlyAfterTerminalDelivery() {
+        let workspace = AgentWorkspaceModel(startRequest: { _, _ in .queued })
+        let terminal = TerminalSessionModel(
+            persistence: TerminalSessionPersistence(url: nil),
+            shell: "/bin/sh"
+        )
+        workspace.prompt = "wait for capacity"
+
+        workspace.submit(to: terminal)
+
+        XCTAssertTrue(workspace.submittedPrompts.isEmpty)
+        XCTAssertEqual(workspace.pendingPrompt?.text, "wait for capacity")
+        XCTAssertTrue(workspace.isAwaitingPromptDelivery)
+
+        terminal.onInputDeliveryUpdate?(.delivered)
+
+        XCTAssertEqual(workspace.submittedPrompts.map(\.text), ["wait for capacity"])
+        XCTAssertNil(workspace.pendingPrompt)
+        XCTAssertFalse(workspace.isAwaitingPromptDelivery)
+    }
+
+    func testQueuedPromptIsRestoredWhenTerminalRejectsItLater() {
+        let workspace = AgentWorkspaceModel(startRequest: { _, _ in .queued })
+        let terminal = TerminalSessionModel(
+            persistence: TerminalSessionPersistence(url: nil),
+            shell: "/bin/sh"
+        )
+        workspace.prompt = "retry after failure"
+
+        workspace.submit(to: terminal)
+        terminal.onInputDeliveryUpdate?(.failed(.systemCall("write", EIO)))
+
+        XCTAssertTrue(workspace.submittedPrompts.isEmpty)
+        XCTAssertNil(workspace.pendingPrompt)
+        XCTAssertEqual(workspace.prompt, "retry after failure")
+        XCTAssertEqual(workspace.submissionError, "The queued prompt was not delivered.")
+    }
 }
