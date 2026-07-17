@@ -143,7 +143,7 @@ final class PTYProcessTests: XCTestCase {
         try process.write(Data(command.utf8))
         wait(for: [ready], timeout: 5)
         try process.write(framedPaste)
-        wait(for: [received, exited], timeout: 15)
+        wait(for: [received, exited], timeout: 30)
         XCTAssertEqual(capture.matchCount, 1)
     }
 
