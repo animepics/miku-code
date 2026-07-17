@@ -154,41 +154,14 @@ struct MikuRootView: View {
         return ZStack(alignment: .topLeading) {
             MikuVisualTokens.activeVeil
                 .accessibilityHidden(true)
-            Group {
-                if let workspace {
-                    TerminalWorkspaceView(
-                        workspace: workspace,
-                        focusRequestID: presentation.focusRequestID,
-                        onFocus: presentation.requestTerminalFocus,
-                        onClose: onClose,
-                        onResize: { edge, translation in
-                            resizeTerminal(edge: edge, translation: translation, displaySize: displaySize)
-                        },
-                        onResizeEnded: { resizeOrigin = nil },
-                        rendererPolicy: terminalRendererPolicy
-                    )
-                } else {
-                    TerminalPanel(
-                        session: terminalSession,
-                        focusRequestID: presentation.focusRequestID,
-                        onFocus: presentation.requestTerminalFocus,
-                        onClose: onClose,
-                        onResize: { edge, translation in
-                            resizeTerminal(edge: edge, translation: translation, displaySize: displaySize)
-                        },
-                        onResizeEnded: { resizeOrigin = nil },
-                        rendererPolicy: terminalRendererPolicy
-                    )
-                }
-            }
-            .frame(
-                width: terminalFrame.width,
-                height: terminalFrame.height
+            AgentWorkspaceView(
+                terminalSession: terminalSession,
+                terminalFocusRequestID: presentation.focusRequestID,
+                onTerminalFocus: presentation.requestTerminalFocus,
+                onClose: onClose
             )
-            .position(
-                x: terminalFrame.midX,
-                y: terminalFrame.midY
-            )
+            .frame(width: terminalFrame.width, height: terminalFrame.height)
+            .position(x: terminalFrame.midX, y: terminalFrame.midY)
             Button(action: onClose) {
                 ActiveMikuCloseTarget(isHovering: isActiveMikuHovering)
             }
