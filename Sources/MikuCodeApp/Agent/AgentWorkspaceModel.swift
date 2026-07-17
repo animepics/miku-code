@@ -87,7 +87,7 @@ struct AgentRunRequest: Equatable {
 struct LocalPTYAgentRunner {
     let terminalSession: TerminalSessionModel
 
-    func start(_ request: AgentRunRequest) -> TerminalInputDelivery? {
+    func start(_ request: AgentRunRequest) -> TerminalAgentInputSubmission? {
         guard terminalSession.isRunning else { return nil }
         return terminalSession.submitAgentCommand(request.shellCommand)
     }
@@ -95,13 +95,14 @@ struct LocalPTYAgentRunner {
 
 @MainActor
 final class AgentWorkspaceModel: ObservableObject {
-    typealias RequestStarter = (TerminalSessionModel, AgentRunRequest) -> TerminalInputDelivery?
+    typealias RequestStarter = (TerminalSessionModel, AgentRunRequest) -> TerminalAgentInputSubmission?
 
     @Published var provider = AgentProvider.codex
     @Published var approval = AgentApproval.accept
     @Published var prompt = ""
     @Published private(set) var submittedPrompts: [AgentPrompt] = []
     @Published private(set) var pendingPrompt: AgentPrompt?
+    private(set) var pendingPromptDeliveryToken: UUID?
     @Published var isTerminalPresented = false
     @Published private(set) var submissionError: String?
     private let startRequest: RequestStarter
@@ -124,17 +125,18 @@ final class AgentWorkspaceModel: ObservableObject {
             self?.receiveInputDelivery(update)
         }
         let agentPrompt = AgentPrompt(provider: provider, approval: approval, text: text)
-        guard let delivery = startRequest(terminalSession, request) else {
+        guard let submission = startRequest(terminalSession, request) else {
             submissionError = terminalSession.isRunning
                 ? "The local terminal could not accept this prompt."
                 : "The local terminal is still opening."
             return
         }
-        switch delivery {
+        switch submission.delivery {
         case .delivered:
             submittedPrompts.append(agentPrompt)
         case .queued:
             pendingPrompt = agentPrompt
+            pendingPromptDeliveryToken = submission.deliveryToken
         }
         prompt = ""
         submissionError = nil
@@ -148,15 +150,25 @@ final class AgentWorkspaceModel: ObservableObject {
     private func receiveInputDelivery(_ update: TerminalInputDeliveryUpdate) {
         guard let pendingPrompt else { return }
         switch update {
-        case .delivered:
+        case let .delivered(deliveryToken):
+            guard deliveryToken == pendingPromptDeliveryToken else { return }
             submittedPrompts.append(pendingPrompt)
             self.pendingPrompt = nil
+            pendingPromptDeliveryToken = nil
             submissionError = nil
-        case .failed:
+        case let .failed(deliveryToken, _):
+            guard deliveryToken == pendingPromptDeliveryToken else { return }
+            failPendingPrompt(pendingPrompt)
+        case .sessionEnded:
+            failPendingPrompt(pendingPrompt)
+        }
+    }
+
+    private func failPendingPrompt(_ pendingPrompt: AgentPrompt) {
             self.pendingPrompt = nil
+            pendingPromptDeliveryToken = nil
             prompt = prompt.isEmpty ? pendingPrompt.text : prompt
             submissionError = "The queued prompt was not delivered."
-        }
     }
 }
 

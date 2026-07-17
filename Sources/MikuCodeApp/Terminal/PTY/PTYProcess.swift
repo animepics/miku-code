@@ -6,8 +6,8 @@ final class PTYProcess: @unchecked Sendable {
     typealias OutputCapacityHandler = @Sendable () -> Int
     typealias OutputHandler = @Sendable (Data) -> Void
     typealias ExitHandler = @Sendable (Int32) -> Void
-    typealias InputErrorHandler = @Sendable (TerminalSessionError) -> Void
-    typealias InputDeliveredHandler = @Sendable () -> Void
+    typealias InputErrorHandler = @Sendable (UUID?, TerminalSessionError) -> Void
+    typealias InputDeliveredHandler = @Sendable (UUID) -> Void
     typealias BeforeInputDrainHandler = @Sendable () -> Void
     typealias WriteOperation = @Sendable (Int32, UnsafeRawBufferPointer) -> PTYWriteResult
 
@@ -42,6 +42,7 @@ final class PTYProcess: @unchecked Sendable {
     private let state = PTYProcessState()
     private var readBuffer = [UInt8](repeating: 0, count: 8_192)
     private var pendingInput = PTYOutboundBuffer(capacity: PTYProcess.outboundCapacity)
+    private var pendingDeliveryToken: UUID?
     private var writeSourceResumed = false
     private var writeSourceCancelled = false
     private var readSourceResumed = true
@@ -54,8 +55,8 @@ final class PTYProcess: @unchecked Sendable {
         outputCapacity: @escaping OutputCapacityHandler = { .max },
         onOutput: @escaping OutputHandler,
         onExit: @escaping ExitHandler,
-        onInputError: @escaping InputErrorHandler = { _ in },
-        onInputDelivered: @escaping InputDeliveredHandler = {},
+        onInputError: @escaping InputErrorHandler = { _, _ in },
+        onInputDelivered: @escaping InputDeliveredHandler = { _ in },
         beforeInputDrain: @escaping BeforeInputDrainHandler = {},
         writeOperation: WriteOperation? = nil
     ) throws -> PTYProcess {
@@ -185,14 +186,21 @@ final class PTYProcess: @unchecked Sendable {
     }
 
     @discardableResult
-    func write(_ data: Data) throws -> TerminalInputDelivery {
+    func write(
+        _ data: Data,
+        deliveryToken: UUID? = nil
+    ) throws -> TerminalInputDelivery {
         guard !data.isEmpty else { throw TerminalSessionError.emptyInput }
 
         return try syncOnQueue {
             guard isProcessActive else { throw TerminalSessionError.notRunning }
             try pendingInput.enqueue(data)
             beforeInputDrain()
-            return try drainPendingInput(throwWhenInactive: true)
+            let delivery = try drainPendingInput(throwWhenInactive: true)
+            if delivery == .queued {
+                pendingDeliveryToken = deliveryToken
+            }
+            return delivery
         }
     }
 
@@ -332,14 +340,22 @@ final class PTYProcess: @unchecked Sendable {
 
     private func drainPendingInputFromWriteSource() {
         do {
-            if try drainPendingInput(throwWhenInactive: false) == .delivered {
-                onInputDelivered()
+            if try drainPendingInput(throwWhenInactive: false) == .delivered,
+               let deliveryToken = pendingDeliveryToken {
+                pendingDeliveryToken = nil
+                onInputDelivered(deliveryToken)
             }
         } catch let error as TerminalSessionError {
-            onInputError(error)
+            reportInputError(error)
         } catch {
-            onInputError(.systemCall("write", EIO))
+            reportInputError(.systemCall("write", EIO))
         }
+    }
+
+    private func reportInputError(_ error: TerminalSessionError) {
+        let deliveryToken = pendingDeliveryToken
+        pendingDeliveryToken = nil
+        onInputError(deliveryToken, error)
     }
 
     private func drainPendingInput(
@@ -388,6 +404,7 @@ final class PTYProcess: @unchecked Sendable {
 
     private func cancelSourcesAndPendingInput() {
         pendingInput.removeAll()
+        pendingDeliveryToken = nil
         guard !writeSourceCancelled else { return }
         if !writeSourceResumed {
             writeSource.resume()

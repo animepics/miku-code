@@ -55,8 +55,10 @@ final class AgentRunRequestTests: XCTestCase {
         XCTAssertEqual(workspace.submissionError, "The local terminal is still opening.")
     }
 
-    func testQueuedPromptIsRecordedOnlyAfterTerminalDelivery() {
-        let workspace = AgentWorkspaceModel(startRequest: { _, _ in .queued })
+    func testQueuedPromptIsRecordedOnlyAfterTerminalDelivery() throws {
+        let workspace = AgentWorkspaceModel(startRequest: { _, _ in
+            TerminalAgentInputSubmission(delivery: .queued, deliveryToken: UUID())
+        })
         let terminal = TerminalSessionModel(
             persistence: TerminalSessionPersistence(url: nil),
             shell: "/bin/sh"
@@ -69,15 +71,18 @@ final class AgentRunRequestTests: XCTestCase {
         XCTAssertEqual(workspace.pendingPrompt?.text, "wait for capacity")
         XCTAssertTrue(workspace.isAwaitingPromptDelivery)
 
-        terminal.onInputDeliveryUpdate?(.delivered)
+        let token = try XCTUnwrap(workspace.pendingPromptDeliveryToken)
+        terminal.onInputDeliveryUpdate?(.delivered(token))
 
         XCTAssertEqual(workspace.submittedPrompts.map(\.text), ["wait for capacity"])
         XCTAssertNil(workspace.pendingPrompt)
         XCTAssertFalse(workspace.isAwaitingPromptDelivery)
     }
 
-    func testQueuedPromptIsRestoredWhenTerminalRejectsItLater() {
-        let workspace = AgentWorkspaceModel(startRequest: { _, _ in .queued })
+    func testQueuedPromptIsRestoredWhenTerminalRejectsItLater() throws {
+        let workspace = AgentWorkspaceModel(startRequest: { _, _ in
+            TerminalAgentInputSubmission(delivery: .queued, deliveryToken: UUID())
+        })
         let terminal = TerminalSessionModel(
             persistence: TerminalSessionPersistence(url: nil),
             shell: "/bin/sh"
@@ -85,11 +90,29 @@ final class AgentRunRequestTests: XCTestCase {
         workspace.prompt = "retry after failure"
 
         workspace.submit(to: terminal)
-        terminal.onInputDeliveryUpdate?(.failed(.systemCall("write", EIO)))
+        let token = try XCTUnwrap(workspace.pendingPromptDeliveryToken)
+        terminal.onInputDeliveryUpdate?(.failed(token, .systemCall("write", EIO)))
 
         XCTAssertTrue(workspace.submittedPrompts.isEmpty)
         XCTAssertNil(workspace.pendingPrompt)
         XCTAssertEqual(workspace.prompt, "retry after failure")
         XCTAssertEqual(workspace.submissionError, "The queued prompt was not delivered.")
+    }
+
+    func testStaleDeliveryCannotConfirmNewPendingPrompt() throws {
+        let workspace = AgentWorkspaceModel(startRequest: { _, _ in
+            TerminalAgentInputSubmission(delivery: .queued, deliveryToken: UUID())
+        })
+        let terminal = TerminalSessionModel(
+            persistence: TerminalSessionPersistence(url: nil),
+            shell: "/bin/sh"
+        )
+        workspace.prompt = "only the matching write may confirm this"
+
+        workspace.submit(to: terminal)
+        terminal.onInputDeliveryUpdate?(.delivered(UUID()))
+
+        XCTAssertTrue(workspace.submittedPrompts.isEmpty)
+        XCTAssertNotNil(workspace.pendingPrompt)
     }
 }

@@ -69,7 +69,7 @@ final class PTYProcessTests: XCTestCase {
             shell: "/bin/sh",
             onOutput: { _ in },
             onExit: { _ in },
-            onInputError: { error in reportedError.set(error) },
+            onInputError: { _, error in reportedError.set(error) },
             writeOperation: { _, _ in .failed(EIO) }
         )
         defer { process.stop() }
@@ -103,7 +103,7 @@ final class PTYProcessTests: XCTestCase {
             shell: "/bin/sh",
             onOutput: { _ in },
             onExit: { _ in },
-            onInputError: { error in
+            onInputError: { _, error in
                 observedError.set(error)
                 inputFailure.fulfill()
             },
