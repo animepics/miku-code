@@ -85,6 +85,12 @@ final class TerminalSessionModel: ObservableObject {
                         self?.flushPendingOutput()
                         self?.didExit(status: status)
                     }
+                },
+                onInputError: { [weak self] error in
+                    Task { @MainActor [weak self] in
+                        guard self?.generation == currentGeneration else { return }
+                        self?.didReceiveInputError(error)
+                    }
                 }
             )
             try lifecycle.start()
@@ -206,6 +212,12 @@ final class TerminalSessionModel: ObservableObject {
         statusText = status == 0 ? "EXITED" : "EXIT \(status)"
         appendSystemMessage("Shell exited with status \(status).")
         saveSession()
+    }
+
+    private func didReceiveInputError(_ error: TerminalSessionError) {
+        guard isRunning else { return }
+        statusText = "INPUT ERROR"
+        appendSystemMessage(error.localizedDescription)
     }
 
     private func appendSystemMessage(_ message: String) {

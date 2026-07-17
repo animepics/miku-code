@@ -50,7 +50,8 @@ final class PTYProcess: @unchecked Sendable {
         outputCapacity: @escaping OutputCapacityHandler = { .max },
         onOutput: @escaping OutputHandler,
         onExit: @escaping ExitHandler,
-        onInputError: @escaping InputErrorHandler = { _ in }
+        onInputError: @escaping InputErrorHandler = { _ in },
+        writeOperation: WriteOperation? = nil
     ) throws -> PTYProcess {
         guard let shellPath = strdup(shell),
               let loginArgument = strdup("-l")
@@ -122,7 +123,7 @@ final class PTYProcess: @unchecked Sendable {
             outputCapacity: outputCapacity,
             onExit: onExit,
             onInputError: onInputError,
-            writeOperation: Self.systemWrite
+            writeOperation: writeOperation ?? Self.systemWrite
         )
     }
 
@@ -161,7 +162,7 @@ final class PTYProcess: @unchecked Sendable {
             Darwin.close(masterFileDescriptor)
         }
         writeSource.setEventHandler { [weak self] in
-            self?.drainPendingInput()
+            self?.drainPendingInputFromWriteSource()
         }
         readSource.resume()
         monitorExit()
@@ -177,7 +178,7 @@ final class PTYProcess: @unchecked Sendable {
         try syncOnQueue {
             guard isProcessActive else { throw TerminalSessionError.notRunning }
             try pendingInput.enqueue(data)
-            drainPendingInput()
+            try drainPendingInput()
         }
     }
 
@@ -315,7 +316,17 @@ final class PTYProcess: @unchecked Sendable {
         }
     }
 
-    private func drainPendingInput() {
+    private func drainPendingInputFromWriteSource() {
+        do {
+            try drainPendingInput()
+        } catch let error as TerminalSessionError {
+            onInputError(error)
+        } catch {
+            onInputError(.systemCall("write", EIO))
+        }
+    }
+
+    private func drainPendingInput() throws {
         guard isProcessActive else {
             pendingInput.removeAll()
             return
@@ -334,11 +345,11 @@ final class PTYProcess: @unchecked Sendable {
         } catch let error as TerminalSessionError {
             pendingInput.removeAll()
             suspendWriteSource()
-            onInputError(error)
+            throw error
         } catch {
             pendingInput.removeAll()
             suspendWriteSource()
-            onInputError(.systemCall("write", EIO))
+            throw TerminalSessionError.systemCall("write", EIO)
         }
     }
 

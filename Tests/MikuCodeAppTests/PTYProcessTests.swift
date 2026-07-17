@@ -63,6 +63,23 @@ final class PTYProcessTests: XCTestCase {
         XCTAssertEqual(buffer.byteCount, 4)
     }
 
+    func testImmediateWriteFailureIsReportedToCaller() throws {
+        let reportedError = LockedValue<TerminalSessionError>()
+        let process = try PTYProcess.launch(
+            shell: "/bin/sh",
+            onOutput: { _ in },
+            onExit: { _ in },
+            onInputError: { error in reportedError.set(error) },
+            writeOperation: { _, _ in .failed(EIO) }
+        )
+        defer { process.stop() }
+
+        XCTAssertThrowsError(try process.write(Data("echo lost\\n".utf8))) { error in
+            XCTAssertEqual(error as? TerminalSessionError, .systemCall("write", EIO))
+        }
+        XCTAssertNil(reportedError.value)
+    }
+
     func testLargeFramedPasteArrivesInOrderThroughPTYBackpressure() throws {
         let payload = Data(repeating: 0x41, count: 64 * 1024)
         var framedPaste = Data([0x1B, 0x5B, 0x32, 0x30, 0x30, 0x7E])
