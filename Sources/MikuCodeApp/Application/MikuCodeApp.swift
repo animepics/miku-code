@@ -72,7 +72,7 @@ final class MikuApplicationDelegate: NSObject, NSApplicationDelegate {
 struct MikuRootView: View {
     @ObservedObject var presentation: AppPresentationStore
     @ObservedObject var terminalSession: TerminalSessionModel
-    let workspace: TerminalWorkspaceModel?
+    @ObservedObject var agentWorkspace: AgentWorkspaceModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var resizedTerminalFrame: CGRect?
     @State private var resizeOrigin: CGRect?
@@ -88,7 +88,7 @@ struct MikuRootView: View {
     init(
         presentation: AppPresentationStore,
         terminalSession: TerminalSessionModel,
-        workspace: TerminalWorkspaceModel? = nil,
+        agentWorkspace: AgentWorkspaceModel = AgentWorkspaceModel(),
         onOpen: @escaping () -> Void,
         onOpeningComplete: @escaping () -> Void,
         onClose: @escaping () -> Void,
@@ -98,7 +98,7 @@ struct MikuRootView: View {
     ) {
         self.presentation = presentation
         self.terminalSession = terminalSession
-        self.workspace = workspace
+        self.agentWorkspace = agentWorkspace
         self.onOpen = onOpen
         self.onOpeningComplete = onOpeningComplete
         self.onClose = onClose
@@ -156,9 +156,15 @@ struct MikuRootView: View {
                 .accessibilityHidden(true)
             AgentWorkspaceView(
                 terminalSession: terminalSession,
+                workspace: agentWorkspace,
                 terminalFocusRequestID: presentation.focusRequestID,
                 onTerminalFocus: presentation.requestTerminalFocus,
-                onClose: onClose
+                onClose: onClose,
+                onResize: { edge, translation in
+                    resizeTerminal(edge: edge, translation: translation, displaySize: displaySize)
+                },
+                onResizeEnded: { resizeOrigin = nil },
+                rendererPolicy: terminalRendererPolicy
             )
             .frame(width: terminalFrame.width, height: terminalFrame.height)
             .position(x: terminalFrame.midX, y: terminalFrame.midY)

@@ -3,15 +3,13 @@ import SwiftUI
 @MainActor
 struct AgentWorkspaceView: View {
     @ObservedObject var terminalSession: TerminalSessionModel
+    @ObservedObject var workspace: AgentWorkspaceModel
     let terminalFocusRequestID: Int
     let onTerminalFocus: () -> Void
     let onClose: () -> Void
-
-    @State private var provider = AgentProvider.codex
-    @State private var approval = AgentApproval.accept
-    @State private var prompt = ""
-    @State private var submittedPrompts: [AgentPrompt] = []
-    @State private var isTerminalPresented = false
+    let onResize: (TerminalBubbleResizeEdge, CGSize) -> Void
+    let onResizeEnded: () -> Void
+    let rendererPolicy: TerminalRendererPolicy
     @FocusState private var isPromptFocused: Bool
 
     var body: some View {
@@ -19,20 +17,18 @@ struct AgentWorkspaceView: View {
             header
             conversation
             composer
-            if isTerminalPresented {
+            if workspace.isTerminalPresented {
                 embeddedTerminal
             }
         }
         .background(AgentWorkspacePalette.surface)
         .clipShape(SpeechBubbleShape())
+        .overlay { SpeechBubbleShape().stroke(AgentWorkspacePalette.rim, lineWidth: 1) }
         .overlay {
-            SpeechBubbleShape()
-                .stroke(AgentWorkspacePalette.rim, lineWidth: 1)
+            TerminalResizeHandles(onResize: onResize, onResizeEnded: onResizeEnded)
         }
         .shadow(color: .black.opacity(0.26), radius: 20, x: 0, y: 10)
-        .onAppear {
-            isPromptFocused = true
-        }
+        .onAppear { isPromptFocused = true }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("MikuCode coding agent workspace")
     }
@@ -45,18 +41,19 @@ struct AgentWorkspaceView: View {
             Spacer()
             Button {
                 withAnimation(.easeOut(duration: 0.16)) {
-                    isTerminalPresented.toggle()
+                    workspace.isTerminalPresented.toggle()
                 }
+                if workspace.isTerminalPresented { onTerminalFocus() }
             } label: {
                 Image(systemName: "terminal")
                     .font(.system(size: 12, weight: .semibold))
                     .frame(width: 28, height: 28)
             }
             .buttonStyle(.plain)
-            .foregroundStyle(isTerminalPresented ? AgentWorkspacePalette.teal : AgentWorkspacePalette.muted)
+            .foregroundStyle(workspace.isTerminalPresented ? AgentWorkspacePalette.teal : AgentWorkspacePalette.muted)
             .background(AgentWorkspacePalette.control)
             .clipShape(Circle())
-            .accessibilityLabel(isTerminalPresented ? "Hide terminal" : "Show terminal")
+            .accessibilityLabel(workspace.isTerminalPresented ? "Hide terminal" : "Show terminal")
 
             Button(action: onClose) {
                 Image(systemName: "xmark")
@@ -73,15 +70,13 @@ struct AgentWorkspaceView: View {
         .padding(.trailing, 52)
         .frame(height: 46)
         .background(AgentWorkspacePalette.header)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(AgentWorkspacePalette.rim).frame(height: 1)
-        }
+        .overlay(alignment: .bottom) { Rectangle().fill(AgentWorkspacePalette.rim).frame(height: 1) }
     }
 
     private var conversation: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                if submittedPrompts.isEmpty {
+                if workspace.submittedPrompts.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("What are we building?")
                             .font(.system(size: 21, weight: .semibold, design: .rounded))
@@ -93,12 +88,12 @@ struct AgentWorkspaceView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 44)
                 } else {
-                    ForEach(submittedPrompts) { submittedPrompt in
+                    ForEach(workspace.submittedPrompts) { prompt in
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("you · \(submittedPrompt.provider.title) · \(submittedPrompt.approval.title)")
+                            Text("you · \(prompt.provider.title) · \(prompt.approval.title)")
                                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(AgentWorkspacePalette.teal)
-                            Text(submittedPrompt.text)
+                            Text(prompt.text)
                                 .font(.system(size: 14, design: .rounded))
                                 .foregroundStyle(.white)
                         }
@@ -114,6 +109,11 @@ struct AgentWorkspaceView: View {
                             .foregroundStyle(AgentWorkspacePalette.muted)
                     }
                 }
+                if let error = workspace.submissionError {
+                    Text(error)
+                        .font(.system(size: 11, design: .rounded))
+                        .foregroundStyle(Color.red.opacity(0.92))
+                }
             }
             .frame(maxWidth: 620, alignment: .leading)
             .padding(.horizontal, 28)
@@ -127,26 +127,27 @@ struct AgentWorkspaceView: View {
             HStack(spacing: 8) {
                 Menu {
                     ForEach(AgentProvider.allCases) { option in
-                        Button(option.title) { provider = option }
+                        Button(option.title) { workspace.provider = option }
+                            .disabled(!option.supportsApproval)
                     }
                 } label: {
-                    AgentWorkspacePill(title: provider.title)
+                    AgentWorkspacePill(title: workspace.provider.title)
                 }
                 .menuStyle(.borderlessButton)
 
                 Menu {
                     ForEach(AgentApproval.allCases) { option in
-                        Button(option.title) { approval = option }
+                        Button(option.title) { workspace.approval = option }
                     }
                 } label: {
-                    AgentWorkspacePill(title: approval.title)
+                    AgentWorkspacePill(title: workspace.approval.title)
                 }
                 .menuStyle(.borderlessButton)
                 Spacer()
             }
 
             HStack(alignment: .bottom, spacing: 10) {
-                TextField("Ask the coding agent…", text: $prompt, axis: .vertical)
+                TextField("Ask the coding agent…", text: $workspace.prompt, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(.system(size: 14, design: .rounded))
                     .foregroundStyle(.white)
@@ -163,23 +164,18 @@ struct AgentWorkspaceView: View {
                 .foregroundStyle(.black)
                 .background(AgentWorkspacePalette.teal)
                 .clipShape(Circle())
-                .disabled(trimmedPrompt.isEmpty)
-                .opacity(trimmedPrompt.isEmpty ? 0.38 : 1)
+                .disabled(!canSubmit)
+                .opacity(canSubmit ? 1 : 0.38)
                 .accessibilityLabel("Start coding session")
             }
             .padding(12)
             .background(AgentWorkspacePalette.composer)
-            .overlay {
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(AgentWorkspacePalette.rim, lineWidth: 1)
-            }
+            .overlay { RoundedRectangle(cornerRadius: 12).stroke(AgentWorkspacePalette.rim, lineWidth: 1) }
             .clipShape(RoundedRectangle(cornerRadius: 12))
         }
         .padding(20)
         .background(AgentWorkspacePalette.header)
-        .overlay(alignment: .top) {
-            Rectangle().fill(AgentWorkspacePalette.rim).frame(height: 1)
-        }
+        .overlay(alignment: .top) { Rectangle().fill(AgentWorkspacePalette.rim).frame(height: 1) }
     }
 
     private var embeddedTerminal: some View {
@@ -190,38 +186,27 @@ struct AgentWorkspaceView: View {
             onClose: {},
             onResize: { _, _ in },
             onResizeEnded: {},
+            rendererPolicy: rendererPolicy,
             showsChrome: false,
             showsResizeHandles: false
         )
         .frame(height: 260)
         .background(Color.black.opacity(0.34))
-        .overlay(alignment: .top) {
-            Rectangle().fill(AgentWorkspacePalette.rim).frame(height: 1)
-        }
+        .overlay(alignment: .top) { Rectangle().fill(AgentWorkspacePalette.rim).frame(height: 1) }
         .transition(.move(edge: .bottom).combined(with: .opacity))
         .onTapGesture(perform: onTerminalFocus)
     }
 
-    private var trimmedPrompt: String {
-        prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+    private var canSubmit: Bool {
+        terminalSession.isRunning
+            && workspace.provider.supportsApproval
+            && !workspace.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func submit() {
-        guard !trimmedPrompt.isEmpty else { return }
-        let request = AgentRunRequest(
-            provider: provider,
-            approval: approval,
-            prompt: trimmedPrompt
-        )
-        submittedPrompts.append(AgentPrompt(
-            provider: provider,
-            approval: approval,
-            text: trimmedPrompt
-        ))
-        prompt = ""
-        isTerminalPresented = true
+        guard canSubmit else { return }
+        workspace.submit(to: terminalSession)
         onTerminalFocus()
-        terminalSession.submit(request.shellCommand)
     }
 }
 
@@ -252,78 +237,4 @@ private enum AgentWorkspacePalette {
     static let rim = Color.white.opacity(0.12)
     static let muted = Color.white.opacity(0.56)
     static let teal = Color(red: 0.35, green: 0.88, blue: 0.86)
-}
-
-enum AgentProvider: String, CaseIterable, Identifiable {
-    case codex
-    case claude
-    case pi
-    case openCode
-
-    var id: Self { self }
-
-    var title: String {
-        switch self {
-        case .codex: "Codex"
-        case .claude: "Claude"
-        case .pi: "Pi"
-        case .openCode: "OpenCode"
-        }
-    }
-}
-
-enum AgentApproval: String, CaseIterable, Identifiable {
-    case plan
-    case accept
-    case auto
-
-    var id: Self { self }
-
-    var title: String {
-        switch self {
-        case .plan: "Plan"
-        case .accept: "Accept"
-        case .auto: "Auto"
-        }
-    }
-}
-
-struct AgentRunRequest: Equatable {
-    let provider: AgentProvider
-    let approval: AgentApproval
-    let prompt: String
-
-    var shellCommand: String {
-        switch provider {
-        case .codex:
-            let sandbox = switch approval {
-            case .plan: "read-only"
-            case .accept: "workspace-write"
-            case .auto: "danger-full-access"
-            }
-            return "codex exec --sandbox \(sandbox) \(Self.quote(prompt))"
-        case .claude:
-            let permissionMode = switch approval {
-            case .plan: "plan"
-            case .accept: "acceptEdits"
-            case .auto: "bypassPermissions"
-            }
-            return "claude --permission-mode \(permissionMode) \(Self.quote(prompt))"
-        case .pi:
-            return "pi \(Self.quote(prompt))"
-        case .openCode:
-            return "opencode run \(Self.quote(prompt))"
-        }
-    }
-
-    private static func quote(_ value: String) -> String {
-        "'\(value.replacingOccurrences(of: "'", with: "'\"'\"'"))'"
-    }
-}
-
-private struct AgentPrompt: Identifiable {
-    let id = UUID()
-    let provider: AgentProvider
-    let approval: AgentApproval
-    let text: String
 }

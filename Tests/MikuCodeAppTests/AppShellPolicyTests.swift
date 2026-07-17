@@ -168,6 +168,21 @@ final class AppShellPolicyTests: XCTestCase {
         XCTAssertEqual(coordinator.panel.level, .normal)
     }
 
+    func testAgentCoordinatorDoesNotInstallHiddenWorkspaceShortcuts() {
+        let coordinator = MikuPanelCoordinator(
+            screenFrame: CGRect(x: 0, y: 0, width: 1_280, height: 800),
+            terminalSession: TerminalSessionModel(
+                persistence: TerminalSessionPersistence(url: nil),
+                shell: "/bin/sh"
+            ),
+            ordersFront: false
+        )
+
+        XCTAssertNil(coordinator.panel.onNewTab)
+        XCTAssertNil(coordinator.panel.onSplitRight)
+        XCTAssertNil(coordinator.panel.onSplitBottom)
+    }
+
     func testCommandWRoutesToCloseWithoutClosingPanel() throws {
         let panel = MikuPanel(
             contentRect: CGRect(x: 0, y: 0, width: 640, height: 480),
