@@ -53,10 +53,13 @@ final class SourceSafetyTests: XCTestCase {
         XCTAssertEqual(combined.components(separatedBy: "MikuPanel(").count - 1, 1)
     }
 
-    func testTerminalFindFieldIsOnlyUsedForTheIntegratedSearchSurface() throws {
+    func testTextFieldsAreLimitedToTheAgentComposerAndTerminalSearch() throws {
         let fieldSources = try sourceFiles().filter { $0.contents.contains("Text" + "Field(") }
 
-        XCTAssertEqual(fieldSources.map(\.url.lastPathComponent), ["TerminalSearchOverlay.swift"])
+        XCTAssertEqual(
+            Set(fieldSources.map(\.url.lastPathComponent)),
+            ["AgentWorkspaceView.swift", "TerminalSearchOverlay.swift"]
+        )
     }
 
     private func sourceFiles() throws -> [(url: URL, contents: String)] {

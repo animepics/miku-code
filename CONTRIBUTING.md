@@ -1,6 +1,8 @@
 # Contributing to MikuCode
 
-Thanks for helping improve MikuCode. Contributions should make the macOS single-session terminal and companion UI clearer, more reliable, or more accessible while keeping its focused scope.
+Thanks for helping improve MikuCode. Contributions should make the macOS
+coding-agent workspace, local embedded terminal, or companion UI clearer,
+more reliable, or more accessible while keeping its focused one-panel scope.
 
 This private repository requires a GitHub-authorized account for cloning and contributing.
 

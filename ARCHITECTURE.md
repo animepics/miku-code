@@ -7,6 +7,7 @@ responsibility rather than by framework or build order.
 ```text
 Application/          App lifecycle and display selection
 Companion/            Idle/terminal presentation state and transparent panel
+Agent/                Coding-agent request construction and delivery state
 Terminal/
   Core/               ANSI parsing, buffer, paging, input encoding, value types
   PTY/                Pseudoterminal process and non-blocking I/O boundary
@@ -19,13 +20,18 @@ Assets/               Processed application and companion artwork
 Dependency direction is intentionally one-way:
 
 ```text
-Application + Companion -> Terminal Rendering -> Terminal Workspace/Session -> PTY + Core
+Application + Companion -> Agent + Terminal Rendering -> Terminal Workspace/Session -> PTY + Core
 ```
 
-`TerminalWorkspaceModel` is the only owner of tab/split topology. Every leaf
-maps to exactly one `TerminalSessionModel` and one `TerminalSessionID`-derived
-persistence file; views route focus and raw input to that leaf only. It never
+`MikuPanelCoordinator` owns one `TerminalSessionModel` for the one visible
+embedded PTY. Views route focus and raw input to that session only; it never
 creates another `NSWindow`.
+
+`AgentWorkspaceModel` is the UI-side owner of a coding-agent request. It
+constructs only supported provider/approval commands, hands them to the active
+`TerminalSessionModel`, and records the request in conversation history only
+after the PTY reports delivery for the matching request token. It does not own
+or create a second PTY, panel, or window.
 
 `Terminal/Core` contains deterministic terminal behavior and must not import
 SwiftUI, AppKit, Metal, or process-launch concerns. UI and process boundaries

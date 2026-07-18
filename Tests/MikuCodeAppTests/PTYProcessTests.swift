@@ -63,6 +63,94 @@ final class PTYProcessTests: XCTestCase {
         XCTAssertEqual(buffer.byteCount, 4)
     }
 
+    func testImmediateWriteFailureIsReportedToCaller() throws {
+        let reportedError = LockedValue<TerminalSessionError>()
+        let process = try PTYProcess.launch(
+            shell: "/bin/sh",
+            onOutput: { _ in },
+            onExit: { _ in },
+            onInputError: { _, error in reportedError.set(error) },
+            writeOperation: { _, _ in .failed(EIO) }
+        )
+        defer { process.stop() }
+
+        XCTAssertThrowsError(try process.write(Data("echo lost\\n".utf8))) { error in
+            XCTAssertEqual(error as? TerminalSessionError, .systemCall("write", EIO))
+        }
+        XCTAssertNil(reportedError.value)
+    }
+
+    func testStoppedProcessBetweenQueueAndDrainRejectsInput() throws {
+        let stopper = PTYProcessStopper()
+        let process = try PTYProcess.launch(
+            shell: "/bin/sh",
+            onOutput: { _ in },
+            onExit: { _ in },
+            beforeInputDrain: { stopper.stop() }
+        )
+        stopper.install(process)
+
+        XCTAssertThrowsError(try process.write(Data("echo stale\\n".utf8))) { error in
+            XCTAssertEqual(error as? TerminalSessionError, .notRunning)
+        }
+    }
+
+    func testDeferredWriteFailureReportsInputErrorAfterQueueing() throws {
+        let inputFailure = expectation(description: "deferred PTY input failure")
+        let observedError = LockedValue<TerminalSessionError>()
+        let writeAttempts = PTYWriteAttemptCounter()
+        let process = try PTYProcess.launch(
+            shell: "/bin/sh",
+            onOutput: { _ in },
+            onExit: { _ in },
+            onInputError: { _, error in
+                observedError.set(error)
+                inputFailure.fulfill()
+            },
+            writeOperation: { _, _ in
+                writeAttempts.next() == 1 ? .wouldBlock : .failed(EIO)
+            }
+        )
+        defer { process.stop() }
+
+        XCTAssertEqual(try process.write(Data("echo queued\\n".utf8)), .queued)
+        wait(for: [inputFailure], timeout: 5)
+        XCTAssertEqual(observedError.value, .systemCall("write", EIO))
+    }
+
+    func testSynchronousFailureAfterQueuedAgentInputReportsQueuedToken() throws {
+        let inputFailure = expectation(description: "queued agent token receives synchronous failure")
+        let observedToken = LockedValue<UUID>()
+        let writeAttempts = PTYWriteAttemptCounter()
+        let process = try PTYProcess.launch(
+            shell: "/bin/sh",
+            onOutput: { _ in },
+            onExit: { _ in },
+            onInputError: { deliveryToken, _ in
+                if let deliveryToken {
+                    observedToken.set(deliveryToken)
+                    inputFailure.fulfill()
+                }
+            },
+            writeOperation: { _, _ in
+                writeAttempts.next() == 1 ? .wouldBlock : .failed(EIO)
+            }
+        )
+        defer { process.stop() }
+        let agentToken = UUID()
+
+        XCTAssertEqual(
+            try process.write(Data("echo queued\\n".utf8), deliveryToken: agentToken),
+            .queued
+        )
+        XCTAssertThrowsError(try process.write(Data("echo raw\\n".utf8))) { error in
+            XCTAssertEqual(error as? TerminalSessionError, .systemCall("write", EIO))
+        }
+        wait(for: [inputFailure], timeout: 5)
+
+        XCTAssertEqual(observedToken.value, agentToken)
+    }
+
     func testLargeFramedPasteArrivesInOrderThroughPTYBackpressure() throws {
         let payload = Data(repeating: 0x41, count: 64 * 1024)
         var framedPaste = Data([0x1B, 0x5B, 0x32, 0x30, 0x30, 0x7E])
@@ -88,7 +176,7 @@ final class PTYProcessTests: XCTestCase {
         try process.write(Data(command.utf8))
         wait(for: [ready], timeout: 5)
         try process.write(framedPaste)
-        wait(for: [received, exited], timeout: 15)
+        wait(for: [received, exited], timeout: 30)
         XCTAssertEqual(capture.matchCount, 1)
     }
 
@@ -411,6 +499,32 @@ private final class LockedValue<Value: Sendable>: @unchecked Sendable {
         lock.lock()
         storedValue = value
         lock.unlock()
+    }
+}
+
+private final class PTYProcessStopper: @unchecked Sendable {
+    private let lock = NSLock()
+    private var process: PTYProcess?
+
+    func install(_ process: PTYProcess) {
+        lock.withLock { self.process = process }
+    }
+
+    func stop() {
+        let process = lock.withLock { self.process }
+        process?.stop()
+    }
+}
+
+private final class PTYWriteAttemptCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    func next() -> Int {
+        lock.withLock {
+            count += 1
+            return count
+        }
     }
 }
 

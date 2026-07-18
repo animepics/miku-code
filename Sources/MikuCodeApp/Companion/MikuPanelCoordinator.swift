@@ -7,7 +7,7 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
     let panel: MikuPanel
 
     private let terminalSession: TerminalSessionModel
-    private let terminalWorkspace: TerminalWorkspaceModel
+    private let agentWorkspace = AgentWorkspaceModel()
     private let presentation: AppPresentationStore
     private let hitTestView: OverlayHitTestView
     private let ordersFront: Bool
@@ -21,21 +21,10 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
         ordersFront: Bool = true
     ) {
         self.screenFrame = screenFrame
-        let workspace: TerminalWorkspaceModel
-        if let terminalWorkspace {
-            workspace = terminalWorkspace
-        } else if let terminalSession {
-            workspace = TerminalWorkspaceModel(
-                sessionFactory: InitialTerminalWorkspaceSessionFactory(initial: terminalSession)
-            )
-        } else {
-            workspace = TerminalWorkspaceModel()
-        }
-        self.terminalWorkspace = workspace
         self.terminalSession = terminalSession
-            ?? (workspace.focusedSession as? TerminalSessionModel)
+            ?? (terminalWorkspace?.focusedSession as? TerminalSessionModel)
             ?? TerminalSessionModel()
-        presentation = AppPresentationStore(terminalLifecycle: self.terminalWorkspace)
+        presentation = AppPresentationStore(terminalLifecycle: self.terminalSession)
         self.ordersFront = ordersFront
         panel = MikuPanel(
             contentRect: screenFrame,
@@ -118,15 +107,6 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
     private func configurePanelBase() {
         panel.delegate = self
         panel.onCloseRequest = { [weak self] in self?.requestClose() }
-        panel.onSplitRight = { [weak self] in
-            _ = self?.terminalWorkspace.splitRight()
-        }
-        panel.onSplitBottom = { [weak self] in
-            _ = self?.terminalWorkspace.splitBottom()
-        }
-        panel.onNewTab = { [weak self] in
-            _ = self?.terminalWorkspace.createTab()
-        }
         panel.onIdleEntryClick = { [weak self] point in
             self?.openIdleEntry(at: point)
         }
@@ -151,7 +131,7 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
         let root = MikuRootView(
             presentation: presentation,
             terminalSession: terminalSession,
-            workspace: terminalWorkspace,
+            agentWorkspace: agentWorkspace,
             onOpen: { [weak self] in self?.requestOpen() },
             onOpeningComplete: { [weak self] in self?.completeOpening() },
             onClose: { [weak self] in self?.requestClose() },
@@ -213,31 +193,6 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
     )
 }
 
-@MainActor
-private final class InitialTerminalWorkspaceSessionFactory: TerminalWorkspaceSessionFactory {
-    private var initial: TerminalSessionModel?
-
-    init(initial: TerminalSessionModel) {
-        self.initial = initial
-    }
-
-    func makeSession() -> any TerminalWorkspaceSession {
-        if let initial {
-            self.initial = nil
-            return initial
-        }
-        return TerminalSessionModel()
-    }
-
-    func makeSession(persistence: TerminalSessionPersistence) -> any TerminalWorkspaceSession {
-        if let initial {
-            self.initial = nil
-            return initial
-        }
-        return TerminalSessionModel(persistence: persistence)
-    }
-}
-
 final class MikuPanel: NSPanel {
     var isTerminalPresented = false
     var onCloseRequest: (() -> Void)?
@@ -288,11 +243,14 @@ final class MikuPanel: NSPanel {
         if isTerminalPresented, let action = TerminalWorkspaceShortcut.action(for: event) {
             switch action {
             case .newTab:
-                onNewTab?()
+                guard let onNewTab else { return super.performKeyEquivalent(with: event) }
+                onNewTab()
             case .splitRight:
-                onSplitRight?()
+                guard let onSplitRight else { return super.performKeyEquivalent(with: event) }
+                onSplitRight()
             case .splitBottom:
-                onSplitBottom?()
+                guard let onSplitBottom else { return super.performKeyEquivalent(with: event) }
+                onSplitBottom()
             }
             return true
         }

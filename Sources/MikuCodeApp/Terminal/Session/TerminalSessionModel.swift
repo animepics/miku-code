@@ -8,6 +8,7 @@ final class TerminalSessionModel: ObservableObject {
     @Published private(set) var statusText = "STOPPED"
     @Published private(set) var isRunning = false
     @Published private(set) var isBracketedPasteEnabled = false
+    var onInputDeliveryUpdate: ((TerminalInputDeliveryUpdate) -> Void)?
 
     private var buffer = TerminalBuffer(columns: 80, rows: 24)
     private var lifecycle = TerminalSessionLifecycle()
@@ -85,6 +86,18 @@ final class TerminalSessionModel: ObservableObject {
                         self?.flushPendingOutput()
                         self?.didExit(status: status)
                     }
+                },
+                onInputError: { [weak self] deliveryToken, error in
+                    Task { @MainActor [weak self] in
+                        guard self?.generation == currentGeneration else { return }
+                        self?.didReceiveInputError(deliveryToken: deliveryToken, error: error)
+                    }
+                },
+                onInputDelivered: { [weak self] deliveryToken in
+                    Task { @MainActor [weak self] in
+                        guard self?.generation == currentGeneration else { return }
+                        self?.didDeliverQueuedInput(deliveryToken: deliveryToken)
+                    }
                 }
             )
             try lifecycle.start()
@@ -98,8 +111,20 @@ final class TerminalSessionModel: ObservableObject {
         }
     }
 
-    func submit(_ line: String) {
-        sendRawInput(Data((line + "\n").utf8))
+    @discardableResult
+    func submit(_ line: String) -> Bool {
+        writeInput(Data((line + "\n").utf8)) != nil
+    }
+
+    func submitAgentCommand(_ line: String) -> TerminalAgentInputSubmission? {
+        let deliveryToken = UUID()
+        guard let delivery = writeInput(
+            Data((line + "\n").utf8),
+            deliveryToken: deliveryToken
+        ) else {
+            return nil
+        }
+        return TerminalAgentInputSubmission(delivery: delivery, deliveryToken: deliveryToken)
     }
 
     func interrupt() {
@@ -107,13 +132,27 @@ final class TerminalSessionModel: ObservableObject {
     }
 
     func sendRawInput(_ data: Data) {
+        _ = writeInput(data)
+    }
+
+    private func writeInput(
+        _ data: Data,
+        deliveryToken: UUID? = nil
+    ) -> TerminalInputDelivery? {
         do {
             try lifecycle.validateInput(data)
-            try process?.write(data)
+            guard let process else {
+                statusText = "INPUT ERROR"
+                appendSystemMessage("Terminal process is unavailable.")
+                return nil
+            }
+            let delivery = try process.write(data, deliveryToken: deliveryToken)
             updateWorkingDirectory(from: data)
+            return delivery
         } catch {
             statusText = "INPUT ERROR"
             appendSystemMessage(error.localizedDescription)
+            return nil
         }
     }
 
@@ -168,6 +207,7 @@ final class TerminalSessionModel: ObservableObject {
         isRunning = false
         isBracketedPasteEnabled = false
         statusText = "STOPPED"
+        onInputDeliveryUpdate?(.sessionEnded)
     }
 
     private func flushPendingOutput() {
@@ -194,6 +234,23 @@ final class TerminalSessionModel: ObservableObject {
         statusText = status == 0 ? "EXITED" : "EXIT \(status)"
         appendSystemMessage("Shell exited with status \(status).")
         saveSession()
+        onInputDeliveryUpdate?(.sessionEnded)
+    }
+
+    private func didReceiveInputError(
+        deliveryToken: UUID?,
+        error: TerminalSessionError
+    ) {
+        guard isRunning else { return }
+        statusText = "INPUT ERROR"
+        appendSystemMessage(error.localizedDescription)
+        if let deliveryToken {
+            onInputDeliveryUpdate?(.failed(deliveryToken, error))
+        }
+    }
+
+    private func didDeliverQueuedInput(deliveryToken: UUID) {
+        onInputDeliveryUpdate?(.delivered(deliveryToken))
     }
 
     private func appendSystemMessage(_ message: String) {
@@ -283,6 +340,17 @@ final class TerminalSessionModel: ObservableObject {
     }
 
     private static let maximumTrackedInputBytes = 4 * 1024
+}
+
+enum TerminalInputDeliveryUpdate: Equatable {
+    case delivered(UUID)
+    case failed(UUID, TerminalSessionError)
+    case sessionEnded
+}
+
+struct TerminalAgentInputSubmission: Equatable {
+    let delivery: TerminalInputDelivery
+    let deliveryToken: UUID
 }
 
 struct PendingTerminalOutputBatch: Sendable {

@@ -1,0 +1,186 @@
+import Foundation
+import SwiftUI
+
+enum AgentProvider: String, CaseIterable, Identifiable {
+    case codex
+    case claude
+    case pi
+    case openCode
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .codex: "Codex"
+        case .claude: "Claude"
+        case .pi: "Pi"
+        case .openCode: "OpenCode"
+        }
+    }
+
+    var supportsApproval: Bool {
+        self == .codex || self == .claude
+    }
+}
+
+enum AgentApproval: String, CaseIterable, Identifiable {
+    case plan
+    case accept
+    case auto
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .plan: "Plan"
+        case .accept: "Accept"
+        case .auto: "Auto"
+        }
+    }
+}
+
+struct AgentRunRequest: Equatable {
+    let provider: AgentProvider
+    let approval: AgentApproval
+    let prompt: String
+
+    init?(provider: AgentProvider, approval: AgentApproval, prompt: String) {
+        guard provider.supportsApproval else { return nil }
+        guard !prompt.isEmpty else { return nil }
+        guard prompt.unicodeScalars.allSatisfy({ scalar in
+            scalar.value >= 0x20 && scalar.value != 0x7F
+        }) else {
+            return nil
+        }
+        self.provider = provider
+        self.approval = approval
+        self.prompt = prompt
+    }
+
+    var shellCommand: String {
+        switch provider {
+        case .codex:
+            let sandbox = switch approval {
+            case .plan: "read-only"
+            case .accept: "workspace-write"
+            case .auto: "danger-full-access"
+            }
+            return "codex exec --sandbox \(sandbox) \(Self.quote(prompt))"
+        case .claude:
+            let permissionMode = switch approval {
+            case .plan: "plan"
+            case .accept: "acceptEdits"
+            case .auto: "bypassPermissions"
+            }
+            return "claude --permission-mode \(permissionMode) \(Self.quote(prompt))"
+        case .pi, .openCode:
+            preconditionFailure("Unsupported provider cannot create a run request.")
+        }
+    }
+
+    private static func quote(_ value: String) -> String {
+        "'\(value.replacingOccurrences(of: "'", with: "'\"'\"'"))'"
+    }
+}
+
+@MainActor
+struct LocalPTYAgentRunner {
+    let terminalSession: TerminalSessionModel
+
+    func start(_ request: AgentRunRequest) -> TerminalAgentInputSubmission? {
+        guard terminalSession.isRunning else { return nil }
+        return terminalSession.submitAgentCommand(request.shellCommand)
+    }
+}
+
+@MainActor
+final class AgentWorkspaceModel: ObservableObject {
+    typealias RequestStarter = (TerminalSessionModel, AgentRunRequest) -> TerminalAgentInputSubmission?
+
+    @Published var provider = AgentProvider.codex
+    @Published var approval = AgentApproval.accept
+    @Published var prompt = ""
+    @Published private(set) var submittedPrompts: [AgentPrompt] = []
+    @Published private(set) var pendingPrompt: AgentPrompt?
+    private(set) var pendingPromptDeliveryToken: UUID?
+    @Published var isTerminalPresented = false
+    @Published private(set) var submissionError: String?
+    private let startRequest: RequestStarter
+
+    init(startRequest: @escaping RequestStarter = { terminalSession, request in
+        LocalPTYAgentRunner(terminalSession: terminalSession).start(request)
+    }) {
+        self.startRequest = startRequest
+    }
+
+    func submit(to terminalSession: TerminalSessionModel) {
+        let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let request = AgentRunRequest(provider: provider, approval: approval, prompt: text) else {
+            submissionError = provider.supportsApproval
+                ? "Prompt contains unsupported terminal control characters."
+                : "This provider is not available in the current workspace."
+            return
+        }
+        terminalSession.onInputDeliveryUpdate = { [weak self] update in
+            self?.receiveInputDelivery(update)
+        }
+        let agentPrompt = AgentPrompt(provider: provider, approval: approval, text: text)
+        guard let submission = startRequest(terminalSession, request) else {
+            submissionError = terminalSession.isRunning
+                ? "The local terminal could not accept this prompt."
+                : "The local terminal is still opening."
+            return
+        }
+        switch submission.delivery {
+        case .delivered:
+            submittedPrompts.append(agentPrompt)
+        case .queued:
+            pendingPrompt = agentPrompt
+            pendingPromptDeliveryToken = submission.deliveryToken
+        }
+        prompt = ""
+        submissionError = nil
+        isTerminalPresented = true
+    }
+
+    var isAwaitingPromptDelivery: Bool {
+        pendingPrompt != nil
+    }
+
+    var isComposerInteractionEnabled: Bool {
+        pendingPrompt == nil
+    }
+
+    private func receiveInputDelivery(_ update: TerminalInputDeliveryUpdate) {
+        guard let pendingPrompt else { return }
+        switch update {
+        case let .delivered(deliveryToken):
+            guard deliveryToken == pendingPromptDeliveryToken else { return }
+            submittedPrompts.append(pendingPrompt)
+            self.pendingPrompt = nil
+            pendingPromptDeliveryToken = nil
+            submissionError = nil
+        case let .failed(deliveryToken, _):
+            guard deliveryToken == pendingPromptDeliveryToken else { return }
+            failPendingPrompt(pendingPrompt)
+        case .sessionEnded:
+            failPendingPrompt(pendingPrompt)
+        }
+    }
+
+    private func failPendingPrompt(_ pendingPrompt: AgentPrompt) {
+        self.pendingPrompt = nil
+        pendingPromptDeliveryToken = nil
+        provider = pendingPrompt.provider
+        approval = pendingPrompt.approval
+        prompt = pendingPrompt.text
+        submissionError = "The queued prompt was not delivered."
+    }
+}
+
+struct AgentPrompt: Identifiable {
+    let id = UUID()
+    let provider: AgentProvider
+    let approval: AgentApproval
+    let text: String
+}
