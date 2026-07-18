@@ -48,6 +48,11 @@ final class MikuApplicationDelegate: NSObject, NSApplicationDelegate {
         coordinator?.revealFromDock()
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        coordinator?.revealFromDock()
+        return true
+    }
+
     func applicationDidResignActive(_ notification: Notification) {
         coordinator?.returnIdleToDesktop()
     }
@@ -80,6 +85,7 @@ struct MikuRootView: View {
 
     let onOpen: () -> Void
     let onOpeningComplete: () -> Void
+    let onChooseWorkingDirectory: () -> Void
     let onClose: () -> Void
     let onClosingComplete: () -> Void
     var terminalFrameOverride: CGRect? = nil
@@ -91,6 +97,7 @@ struct MikuRootView: View {
         agentWorkspace: AgentWorkspaceModel = AgentWorkspaceModel(),
         onOpen: @escaping () -> Void,
         onOpeningComplete: @escaping () -> Void,
+        onChooseWorkingDirectory: @escaping () -> Void = {},
         onClose: @escaping () -> Void,
         onClosingComplete: @escaping () -> Void,
         terminalFrameOverride: CGRect? = nil,
@@ -101,6 +108,7 @@ struct MikuRootView: View {
         self.agentWorkspace = agentWorkspace
         self.onOpen = onOpen
         self.onOpeningComplete = onOpeningComplete
+        self.onChooseWorkingDirectory = onChooseWorkingDirectory
         self.onClose = onClose
         self.onClosingComplete = onClosingComplete
         self.terminalFrameOverride = terminalFrameOverride
@@ -154,11 +162,13 @@ struct MikuRootView: View {
         return ZStack(alignment: .topLeading) {
             MikuVisualTokens.activeVeil
                 .accessibilityHidden(true)
+                .allowsHitTesting(false)
             AgentWorkspaceView(
                 terminalSession: terminalSession,
                 workspace: agentWorkspace,
                 terminalFocusRequestID: presentation.focusRequestID,
                 onTerminalFocus: presentation.requestTerminalFocus,
+                onChooseWorkingDirectory: onChooseWorkingDirectory,
                 onClose: onClose,
                 onResize: { edge, translation in
                     resizeTerminal(edge: edge, translation: translation, displaySize: displaySize)

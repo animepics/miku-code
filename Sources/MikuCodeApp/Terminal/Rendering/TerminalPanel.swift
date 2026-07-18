@@ -297,48 +297,65 @@ struct TerminalFinderMatchAnchor: Equatable {
     let pageIndex: Int
 }
 
+struct TerminalResizeHitRegions {
+    let bounds: CGRect
+    private let edge: CGFloat
+
+    init(in bounds: CGRect, edge: CGFloat = MikuVisualTokens.terminalResizeHitSize) {
+        self.bounds = bounds
+        self.edge = edge
+    }
+
+    func contains(_ point: CGPoint) -> Bool {
+        let top = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: edge)
+        let bottom = CGRect(x: bounds.minX, y: bounds.maxY - edge, width: bounds.width, height: edge)
+        let left = CGRect(x: bounds.minX, y: bounds.minY, width: edge, height: bounds.height)
+        let right = CGRect(x: bounds.maxX - edge, y: bounds.minY, width: edge, height: bounds.height)
+        return top.contains(point) || bottom.contains(point) || left.contains(point) || right.contains(point)
+    }
+}
+
 struct TerminalResizeHandles: View {
     let onResize: (TerminalBubbleResizeEdge, CGSize) -> Void
     let onResizeEnded: () -> Void
+    var leadingInset: CGFloat = 0
 
     var body: some View {
-        ZStack {
-            handle(.top)
-                .frame(height: MikuVisualTokens.terminalResizeHitSize)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            handle(.bottom)
-                .frame(height: MikuVisualTokens.terminalResizeHitSize)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            handle(.left)
-                .frame(width: MikuVisualTokens.terminalResizeHitSize)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            handle(.right)
-                .frame(width: MikuVisualTokens.terminalResizeHitSize)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-            handle(.topLeft)
-                .frame(
-                    width: MikuVisualTokens.terminalResizeHitSize * 2,
-                    height: MikuVisualTokens.terminalResizeHitSize * 2
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            handle(.topRight)
-                .frame(
-                    width: MikuVisualTokens.terminalResizeHitSize * 2,
-                    height: MikuVisualTokens.terminalResizeHitSize * 2
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-            handle(.bottomLeft)
-                .frame(
-                    width: MikuVisualTokens.terminalResizeHitSize * 2,
-                    height: MikuVisualTokens.terminalResizeHitSize * 2
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-            handle(.bottomRight)
-                .frame(
-                    width: MikuVisualTokens.terminalResizeHitSize * 2,
-                    height: MikuVisualTokens.terminalResizeHitSize * 2
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        let edge = MikuVisualTokens.terminalResizeHitSize
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let height = proxy.size.height
+            let leading = min(max(0, leadingInset), width)
+            let resizableWidth = width - leading
+            let corner = edge * 2
+            ZStack {
+                handle(.top)
+                    .frame(width: resizableWidth, height: edge)
+                    .position(x: leading + resizableWidth / 2, y: edge / 2)
+                handle(.bottom)
+                    .frame(width: resizableWidth, height: edge)
+                    .position(x: leading + resizableWidth / 2, y: height - edge / 2)
+                if leading == 0 {
+                    handle(.left)
+                        .frame(width: edge, height: height)
+                        .position(x: edge / 2, y: height / 2)
+                }
+                handle(.right)
+                    .frame(width: edge, height: height)
+                    .position(x: width - edge / 2, y: height / 2)
+                handle(.topLeft)
+                    .frame(width: corner, height: corner)
+                    .position(x: leading + corner / 2, y: corner / 2)
+                handle(.topRight)
+                    .frame(width: corner, height: corner)
+                    .position(x: width - corner / 2, y: corner / 2)
+                handle(.bottomLeft)
+                    .frame(width: corner, height: corner)
+                    .position(x: leading + corner / 2, y: height - corner / 2)
+                handle(.bottomRight)
+                    .frame(width: corner, height: corner)
+                    .position(x: width - corner / 2, y: height - corner / 2)
+            }
         }
         .accessibilityHidden(true)
     }
@@ -448,9 +465,9 @@ struct TerminalHeader: View {
 
 struct SpeechBubbleShape: Shape {
     func path(in rect: CGRect) -> Path {
-        let tailWidth = min(40, rect.width * 0.055)
-        let tailHalfHeight = min(34, rect.height * 0.055)
-        let radius = min(30, rect.height * 0.08)
+        let tailWidth = min(34, rect.width * 0.048)
+        let tailHalfHeight = min(28, rect.height * 0.045)
+        let radius = min(18, rect.height * 0.05)
         let bubbleMaxX = rect.maxX - tailWidth
         var path = Path()
 

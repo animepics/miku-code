@@ -73,6 +73,36 @@ enum AgentApproval: String, CaseIterable, Identifiable {
     }
 }
 
+enum AgentWorkspaceSection: String, CaseIterable, Identifiable {
+    case threads
+    case automations
+    case skills
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .threads: "Threads"
+        case .automations: "Automations"
+        case .skills: "Skills"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .threads: "folder"
+        case .automations: "clock"
+        case .skills: "cube"
+        }
+    }
+}
+
+struct AgentThread: Identifiable, Equatable {
+    let id: UUID
+    var title: String
+    var promptCount: Int
+}
+
 struct AgentRunRequest: Equatable {
     let provider: AgentProvider
     let approval: AgentApproval
@@ -99,14 +129,14 @@ struct AgentRunRequest: Equatable {
             case .accept: "workspace-write"
             case .auto: "danger-full-access"
             }
-            return "codex exec --sandbox \(sandbox) \(Self.quote(prompt))"
+            return "codex exec --sandbox \(sandbox) -- \(Self.quote(prompt))"
         case .claude:
             let permissionMode = switch approval {
             case .plan: "plan"
             case .accept: "acceptEdits"
             case .auto: "bypassPermissions"
             }
-            return "claude --permission-mode \(permissionMode) \(Self.quote(prompt))"
+            return "claude --permission-mode \(permissionMode) -- \(Self.quote(prompt))"
         case .pi, .openCode:
             preconditionFailure("Unsupported provider cannot create a run request.")
         }
@@ -134,17 +164,59 @@ final class AgentWorkspaceModel: ObservableObject {
     @Published var provider = AgentProvider.codex
     @Published var approval = AgentApproval.accept
     @Published var prompt = ""
+    @Published var selectedSection: AgentWorkspaceSection = .threads
+    @Published private(set) var threads: [AgentThread]
+    @Published private(set) var selectedThreadID: UUID
     @Published private(set) var submittedPrompts: [AgentPrompt] = []
     @Published private(set) var pendingPrompt: AgentPrompt?
     private(set) var pendingPromptDeliveryToken: UUID?
     @Published var isTerminalPresented = false
     @Published private(set) var submissionError: String?
     private let startRequest: RequestStarter
+    private var promptHistory: [UUID: [AgentPrompt]] = [:]
 
     init(startRequest: @escaping RequestStarter = { terminalSession, request in
         LocalPTYAgentRunner(terminalSession: terminalSession).start(request)
     }) {
         self.startRequest = startRequest
+        let firstThread = AgentThread(id: UUID(), title: "New thread", promptCount: 0)
+        threads = [firstThread]
+        selectedThreadID = firstThread.id
+        promptHistory[firstThread.id] = []
+    }
+
+    func selectSection(_ section: AgentWorkspaceSection) {
+        selectedSection = section
+    }
+
+    func hideTerminal() {
+        isTerminalPresented = false
+    }
+
+    func newThread() {
+        guard pendingPrompt == nil else { return }
+        let thread = AgentThread(id: UUID(), title: "New thread", promptCount: 0)
+        threads.insert(thread, at: 0)
+        selectedThreadID = thread.id
+        promptHistory[thread.id] = []
+        submittedPrompts = []
+        pendingPrompt = nil
+        pendingPromptDeliveryToken = nil
+        prompt = ""
+        submissionError = nil
+        selectedSection = .threads
+    }
+
+    func selectThread(_ threadID: UUID) {
+        guard pendingPrompt == nil else { return }
+        guard threads.contains(where: { $0.id == threadID }) else { return }
+        selectedThreadID = threadID
+        submittedPrompts = promptHistory[threadID] ?? []
+        pendingPrompt = nil
+        pendingPromptDeliveryToken = nil
+        prompt = ""
+        submissionError = nil
+        selectedSection = .threads
     }
 
     func submit(to terminalSession: TerminalSessionModel) {
@@ -167,7 +239,7 @@ final class AgentWorkspaceModel: ObservableObject {
         }
         switch submission.delivery {
         case .delivered:
-            submittedPrompts.append(agentPrompt)
+            recordSubmittedPrompt(agentPrompt)
         case .queued:
             pendingPrompt = agentPrompt
             pendingPromptDeliveryToken = submission.deliveryToken
@@ -175,6 +247,16 @@ final class AgentWorkspaceModel: ObservableObject {
         prompt = ""
         submissionError = nil
         isTerminalPresented = true
+    }
+
+    private func recordSubmittedPrompt(_ agentPrompt: AgentPrompt) {
+        submittedPrompts.append(agentPrompt)
+        promptHistory[selectedThreadID, default: []].append(agentPrompt)
+        guard let index = threads.firstIndex(where: { $0.id == selectedThreadID }) else { return }
+        if threads[index].title == "New thread" {
+            threads[index].title = String(agentPrompt.text.prefix(32))
+        }
+        threads[index].promptCount = submittedPrompts.count
     }
 
     var isAwaitingPromptDelivery: Bool {
@@ -190,7 +272,7 @@ final class AgentWorkspaceModel: ObservableObject {
         switch update {
         case let .delivered(deliveryToken):
             guard deliveryToken == pendingPromptDeliveryToken else { return }
-            submittedPrompts.append(pendingPrompt)
+            recordSubmittedPrompt(pendingPrompt)
             self.pendingPrompt = nil
             pendingPromptDeliveryToken = nil
             submissionError = nil

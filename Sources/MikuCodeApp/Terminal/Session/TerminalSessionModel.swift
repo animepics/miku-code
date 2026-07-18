@@ -8,6 +8,7 @@ final class TerminalSessionModel: ObservableObject {
     @Published private(set) var statusText = "STOPPED"
     @Published private(set) var isRunning = false
     @Published private(set) var isBracketedPasteEnabled = false
+    @Published private(set) var workingDirectoryPath: String?
     var onInputDeliveryUpdate: ((TerminalInputDeliveryUpdate) -> Void)?
 
     private var buffer = TerminalBuffer(columns: 80, rows: 24)
@@ -20,13 +21,53 @@ final class TerminalSessionModel: ObservableObject {
     private let pendingOutput = PendingTerminalOutputQueue()
     private let persistence: TerminalSessionPersistence
     private let shell: String
+    private var configuredWorkingDirectory: String?
+    private var hasExplicitWorkingDirectorySelection = false
 
     init(
         persistence: TerminalSessionPersistence = TerminalSessionPersistence(),
-        shell: String? = nil
+        shell: String? = nil,
+        workingDirectory: String? = PTYProcess.defaultWorkingDirectory
     ) {
         self.persistence = persistence
         self.shell = shell ?? Self.userShell
+        configuredWorkingDirectory = workingDirectory
+        var resolvedWorkingDirectory = workingDirectory
+        do {
+            if let state = try persistence.load(shell: self.shell),
+               let persistedDirectory = state.workingDirectory {
+                resolvedWorkingDirectory = persistedDirectory
+            }
+        } catch {
+            resolvedWorkingDirectory = workingDirectory
+        }
+        self.workingDirectory = resolvedWorkingDirectory
+        workingDirectoryPath = resolvedWorkingDirectory
+    }
+
+    @discardableResult
+    func setWorkingDirectory(_ url: URL) -> Bool {
+        guard !isRunning else {
+            statusText = "DIRECTORY LOCKED"
+            appendSystemMessage("Close the active session before changing its directory.")
+            return false
+        }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(
+            atPath: url.path,
+            isDirectory: &isDirectory
+        ), isDirectory.boolValue else {
+            statusText = "DIRECTORY ERROR"
+            appendSystemMessage("The selected path is not a directory.")
+            return false
+        }
+        let standardizedPath = url.standardizedFileURL.path
+        configuredWorkingDirectory = standardizedPath
+        hasExplicitWorkingDirectorySelection = true
+        workingDirectory = standardizedPath
+        workingDirectoryPath = standardizedPath
+        statusText = "STOPPED"
+        return true
     }
 
     func start() {
@@ -37,12 +78,16 @@ final class TerminalSessionModel: ObservableObject {
         do {
             if let state = try persistence.load(shell: shell) {
                 lastSize = (state.columns, state.rows)
-                workingDirectory = state.workingDirectory
+                workingDirectory = hasExplicitWorkingDirectorySelection
+                    ? configuredWorkingDirectory
+                    : state.workingDirectory ?? configuredWorkingDirectory
+                workingDirectoryPath = workingDirectory
                 buffer.resize(columns: state.columns, rows: state.rows)
                 buffer.restore(snapshot: state.snapshot, cursorPosition: state.cursorPosition)
             } else {
                 lastSize = (80, 24)
-                workingDirectory = nil
+                workingDirectory = configuredWorkingDirectory
+                workingDirectoryPath = workingDirectory
                 buffer.reset()
                 buffer.resize(columns: 80, rows: 24)
                 if !persistence.hasShownWelcome() {
@@ -56,7 +101,8 @@ final class TerminalSessionModel: ObservableObject {
             reportPersistenceError("load", error: error)
             buffer.reset()
             lastSize = (80, 24)
-            workingDirectory = nil
+            workingDirectory = configuredWorkingDirectory
+            workingDirectoryPath = workingDirectory
             buffer.resize(columns: 80, rows: 24)
             isBracketedPasteEnabled = buffer.isBracketedPasteEnabled
             publishSnapshot()
@@ -159,6 +205,9 @@ final class TerminalSessionModel: ObservableObject {
     func sendPaste(_ data: Data) {
         guard !data.isEmpty else { return }
         do {
+            if isBracketedPasteEnabled {
+                updateWorkingDirectory(from: data)
+            }
             let encoded = try TerminalKeyEncoder.encodePaste(
                 data,
                 bracketedPasteEnabled: isBracketedPasteEnabled
@@ -302,6 +351,7 @@ final class TerminalSessionModel: ObservableObject {
             isDirectory: &isDirectory
         ), isDirectory.boolValue else { return }
         workingDirectory = standardized.path
+        workingDirectoryPath = standardized.path
     }
 
     private func publishSnapshot() {

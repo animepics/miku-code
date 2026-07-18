@@ -14,7 +14,7 @@ the Dock. Development `swift run` output is not part of the product UI.
 | --- | --- | --- |
 | `idle` | Transparent panel; a centered front-facing chibi Miku stays still, changes to attentive eye contact on hover, and reveals a terminal bubble | Stopped |
 | `opening` | Same panel transitions to the active composition | Stopped |
-| `terminal` | Screen-sized, borderless, normal-level panel with a large dark sky-blue speech-bubble coding-agent workspace, compact MikuCode header, and Miku right rail | The coordinator-owned local PTY runs whether its embedded view is shown or hidden |
+| `terminal` | Screen-sized, borderless, normal-level panel with a large dark sky-blue speech-bubble coding-agent workspace, compact MikuCode header, and Miku right rail | Starts only when the user sends a prompt or explicitly reveals the embedded terminal |
 | `closing` | Active composition leaves the same panel | The local PTY stops, drains, and persists |
 
 Repeated or out-of-order events are no-ops. Command-W and panel-close requests
@@ -36,7 +36,10 @@ use the close transition and return to `idle`.
 - In terminal state, the bubble opens as a coding-agent workspace: a compact
   MikuCode logo mark gives way to prompt history, a provider/approval composer, and
   a terminal toggle. Codex and Claude support `Plan`, `Accept`, and `Auto`;
-  the workspace only records a request after its token-matched PTY delivery.
+  opening the workspace itself never starts a shell or blocks the chat with a
+  Desktop permission request. The owned PTY starts only when the user sends a
+  request or explicitly reveals the embedded terminal.
+  The workspace only records a request after its token-matched PTY delivery.
   The terminal toggle reveals that same local PTY inside the bubble—never a
   second window. Hovering expanded Miku reveals a close
   marker. Clicking either close
@@ -52,6 +55,12 @@ use the close transition and return to `idle`.
   transient terminal text field: a compact in-bubble finder. Command-G and
   Shift-Command-G navigate its case-insensitive matches across output pages;
   Escape restores terminal focus and removes the finder.
+- The empty conversation state is centered within the speech-bubble workspace
+  itself, never relative to the macOS desktop. It contains only the MikuCode
+  identity and a restrained workspace descriptor; the primary action is the
+  bottom composer. The composer uses a chat-first two-row structure: agent and
+  approval controls above a full-width message field, plus a consistently
+  visible labelled Send action whose enabled state is bright sky blue.
 - The speech-bubble tail owns a reserved header inset; terminal and close controls
   never sit beneath it, and the focused-Miku close target begins after a fixed gap
   beyond the workspace frame. No interactive target is allowed to overlap another.

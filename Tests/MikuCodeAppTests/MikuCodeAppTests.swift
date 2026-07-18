@@ -2,7 +2,7 @@ import XCTest
 @testable import MikuCodeApp
 
 final class PresentationStateMachineTests: XCTestCase {
-    func testPresentationRunsIdleOpeningTerminalClosingIdle() {
+    func testPresentationOpensWorkspaceBeforeStartingTerminal() {
         var machine = PresentationStateMachine()
 
         XCTAssertEqual(machine.state, .idle)
@@ -12,7 +12,7 @@ final class PresentationStateMachineTests: XCTestCase {
             PresentationTransition(
                 source: .opening,
                 destination: .terminal,
-                effects: [.startTerminal, .focusTerminal]
+                effects: []
             )
         )
         XCTAssertEqual(
@@ -51,7 +51,7 @@ final class PresentationStateMachineTests: XCTestCase {
 
 @MainActor
 final class PresentationStoreTests: XCTestCase {
-    func testTerminalLifecycleIsTiedOnlyToTerminalState() {
+    func testClosingWorkspaceStopsAnAlreadyStartedTerminal() {
         let terminal = TerminalLifecycleSpy()
         let store = AppPresentationStore(terminalLifecycle: terminal)
 
@@ -62,10 +62,10 @@ final class PresentationStoreTests: XCTestCase {
 
         XCTAssertTrue(store.finishOpening())
         XCTAssertEqual(store.state, .terminal)
-        XCTAssertEqual(terminal.startCount, 1)
-        XCTAssertEqual(store.focusRequestID, 1)
+        XCTAssertEqual(terminal.startCount, 0)
+        XCTAssertEqual(store.focusRequestID, 0)
         XCTAssertFalse(store.finishOpening())
-        XCTAssertEqual(terminal.startCount, 1)
+        XCTAssertEqual(terminal.startCount, 0)
 
         XCTAssertTrue(store.requestClose())
         XCTAssertEqual(store.state, .closing)

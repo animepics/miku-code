@@ -127,7 +127,9 @@ final class TerminalVisualSmokeTests: XCTestCase {
         _ = presentation.requestOpen()
         _ = presentation.finishOpening()
         defer { session.stop() }
-        XCTAssertTrue(session.isRunning)
+        XCTAssertFalse(session.isRunning)
+        session.start()
+        try await waitUntil { session.isRunning }
         let terminalMessage = "miku terminal ready — 한글 日本語 中文"
         session.submit("printf 'miku terminal ready — 한글 日本語 中文\\n'")
         try await waitUntil {

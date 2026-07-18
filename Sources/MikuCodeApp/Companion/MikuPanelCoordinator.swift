@@ -59,10 +59,15 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
         configurePanel(for: .terminal)
         guard ordersFront else { return }
         panel.makeKeyAndOrderFront(nil)
+        focusComposer()
+        DispatchQueue.main.async { [weak self] in
+            self?.focusComposer()
+        }
     }
 
     func requestClose() {
         guard presentation.requestClose() else { return }
+        agentWorkspace.hideTerminal()
         configurePanel(for: .closing)
     }
 
@@ -81,12 +86,31 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
 
     func revealFromDock() {
         guard presentation.state == .idle else {
+            NSApplication.shared.activate(ignoringOtherApps: true)
             panel.makeKeyAndOrderFront(nil)
             return
         }
         panel.level = .floating
         guard ordersFront else { return }
+        NSApplication.shared.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.presentation.state == .idle else { return }
+            NSApplication.shared.activate(ignoringOtherApps: true)
+            self.panel.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    func chooseWorkingDirectory() {
+        let openPanel = NSOpenPanel()
+        openPanel.canChooseFiles = false
+        openPanel.canChooseDirectories = true
+        openPanel.allowsMultipleSelection = false
+        openPanel.canCreateDirectories = false
+        openPanel.prompt = "Use Directory"
+        openPanel.message = "Choose the directory for the next Miku Code session."
+        guard openPanel.runModal() == .OK, let url = openPanel.url else { return }
+        _ = terminalSession.setWorkingDirectory(url)
     }
 
     func returnIdleToDesktop() {
@@ -115,7 +139,7 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
         panel.hasShadow = false
         panel.isMovable = false
         panel.isMovableByWindowBackground = false
-        panel.becomesKeyOnlyIfNeeded = true
+        panel.becomesKeyOnlyIfNeeded = false
         panel.animationBehavior = .none
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
@@ -134,6 +158,7 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
             agentWorkspace: agentWorkspace,
             onOpen: { [weak self] in self?.requestOpen() },
             onOpeningComplete: { [weak self] in self?.completeOpening() },
+            onChooseWorkingDirectory: { [weak self] in self?.chooseWorkingDirectory() },
             onClose: { [weak self] in self?.requestClose() },
             onClosingComplete: { [weak self] in self?.completeClosing() }
         )
@@ -155,10 +180,11 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
         idleLevel: NSWindow.Level? = nil
     ) {
         panel.isTerminalPresented = state != .idle
+        panel.becomesKeyOnlyIfNeeded = false
         hitTestView.idlePassthroughEnabled = state == .idle
 
         if state == .idle {
-            panel.styleMask = [.borderless, .nonactivatingPanel]
+            panel.styleMask = [.borderless]
             panel.level = idleLevel ?? Self.desktopCompanionLevel
             panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         } else {
@@ -186,6 +212,24 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
         let point = hitTestView.convert(windowPoint, from: nil)
         guard hitTestView.interactiveRegion.contains(point) else { return }
         requestOpen()
+    }
+
+    private func focusComposer() {
+        hostingView.layoutSubtreeIfNeeded()
+        guard let promptField = firstEditableInput(in: hostingView) else { return }
+        panel.makeFirstResponder(promptField)
+    }
+
+    private func firstEditableInput(in view: NSView) -> NSView? {
+        if let input = view as? NSTextField, input.isEditable, !(input is NSSecureTextField) {
+            return input
+        }
+        for child in view.subviews {
+            if let input = firstEditableInput(in: child) {
+                return input
+            }
+        }
+        return nil
     }
 
     private static let desktopCompanionLevel = NSWindow.Level(
@@ -283,6 +327,10 @@ final class OverlayHitTestView: NSView {
     override func layout() {
         super.layout()
         onBoundsChange?()
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {

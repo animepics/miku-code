@@ -37,6 +37,16 @@ final class TerminalWorkspaceViewTests: XCTestCase {
         )
     }
 
+    func testResizeHandlesDoNotClaimTheComposerInterior() {
+        let bounds = CGRect(x: 0, y: 0, width: 1_000, height: 700)
+        let regions = TerminalResizeHitRegions(in: bounds)
+
+        XCTAssertFalse(regions.contains(CGPoint(x: 500, y: 350)))
+        XCTAssertTrue(regions.contains(CGPoint(x: 500, y: 4)))
+        XCTAssertTrue(regions.contains(CGPoint(x: 4, y: 350)))
+        XCTAssertTrue(regions.contains(CGPoint(x: 996, y: 696)))
+    }
+
     func testNestedLayoutSplitsTheFocusedPane() {
         let first = TerminalWorkspaceLeafID(rawValue: UUID())
         let second = TerminalWorkspaceLeafID(rawValue: UUID())

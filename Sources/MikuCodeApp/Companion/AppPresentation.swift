@@ -45,7 +45,7 @@ struct PresentationStateMachine: Sendable {
             effects = []
         case (.opening, .finishOpening):
             destination = .terminal
-            effects = [.startTerminal, .focusTerminal]
+            effects = []
         case (.opening, .requestClose):
             destination = .closing
             effects = []

@@ -134,12 +134,20 @@ enum MikuArtwork {
     static let focus = image(named: "MikuFocus")
 
     private static func image(named name: String) -> NSImage {
-        guard let url = Bundle.module.url(forResource: name, withExtension: "png"),
-              let image = NSImage(contentsOf: url)
-        else {
-            return NSImage(size: NSSize(width: 1, height: 1))
+        for bundle in resourceBundles {
+            guard let url = bundle.url(forResource: name, withExtension: "png"),
+                  let image = NSImage(contentsOf: url)
+            else { continue }
+            return image
         }
-        return image
+        return NSImage(size: NSSize(width: 1, height: 1))
+    }
+
+    private static var resourceBundles: [Bundle] {
+        let bundledResources = Bundle.main.resourceURL
+            .map { $0.appendingPathComponent("MikuCodeApp_MikuCodeApp.bundle") }
+            .flatMap(Bundle.init(url:))
+        return [Bundle.module, bundledResources].compactMap { $0 }
     }
 }
 

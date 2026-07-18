@@ -25,6 +25,27 @@ final class AppShellPolicyTests: XCTestCase {
         XCTAssertEqual(coordinator.panel.level, .floating)
     }
 
+    func testDockReopenRoutesThroughTheExistingPanel() {
+        let coordinator = MikuPanelCoordinator(
+            screenFrame: CGRect(x: 0, y: 0, width: 1_280, height: 800),
+            terminalSession: TerminalSessionModel(
+                persistence: TerminalSessionPersistence(url: nil),
+                shell: "/bin/sh"
+            ),
+            ordersFront: false
+        )
+        let delegate = MikuApplicationDelegate(
+            displayFrameProvider: { coordinator.panel.frame },
+            coordinatorFactory: { _ in coordinator }
+        )
+
+        delegate.applicationDidFinishLaunching(
+            Notification(name: NSApplication.didFinishLaunchingNotification)
+        )
+        XCTAssertTrue(delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false))
+        XCTAssertEqual(coordinator.panel.level, .floating)
+    }
+
     func testCoordinatorRetainsOnePanelAcrossOpenAndClose() {
         let session = TerminalSessionModel(
             persistence: TerminalSessionPersistence(url: nil),
@@ -37,8 +58,9 @@ final class AppShellPolicyTests: XCTestCase {
         )
         let originalPanel = coordinator.panel
 
-        XCTAssertTrue(originalPanel.styleMask.contains(.nonactivatingPanel))
+        XCTAssertFalse(originalPanel.styleMask.contains(.nonactivatingPanel))
         XCTAssertFalse(originalPanel.ignoresMouseEvents)
+        XCTAssertFalse(originalPanel.becomesKeyOnlyIfNeeded)
         XCTAssertTrue(
             originalPanel.canBecomeKey,
             "The idle Miku panel must accept the click that opens the terminal."
@@ -53,12 +75,13 @@ final class AppShellPolicyTests: XCTestCase {
         XCTAssertFalse(originalPanel.styleMask.contains(.nonactivatingPanel))
         XCTAssertFalse(originalPanel.styleMask.contains(.titled))
         XCTAssertEqual(originalPanel.level, .normal)
+        XCTAssertFalse(originalPanel.becomesKeyOnlyIfNeeded)
         XCTAssertFalse(originalPanel.collectionBehavior.contains(.fullScreenAuxiliary))
         coordinator.requestClose()
         coordinator.completeClosing()
 
         XCTAssertTrue(originalPanel === coordinator.panel)
-        XCTAssertTrue(originalPanel.styleMask.contains(.nonactivatingPanel))
+        XCTAssertFalse(originalPanel.styleMask.contains(.nonactivatingPanel))
         XCTAssertFalse(originalPanel.ignoresMouseEvents)
     }
 
@@ -69,10 +92,15 @@ final class AppShellPolicyTests: XCTestCase {
         root.idlePassthroughEnabled = true
         root.interactiveRegion = CGRect(x: 616, y: 352, width: 160, height: 224)
 
+        XCTAssertTrue(
+            root.acceptsFirstMouse(for: nil),
+            "The idle Miku entry must receive the first click instead of passing it to Finder."
+        )
         XCTAssertNil(root.hitTest(CGPoint(x: 200, y: 200)))
         XCTAssertTrue(root.hitTest(CGPoint(x: 700, y: 500)) === hostedContent)
 
         root.idlePassthroughEnabled = false
+        XCTAssertTrue(root.acceptsFirstMouse(for: nil))
         XCTAssertTrue(root.hitTest(CGPoint(x: 200, y: 200)) === hostedContent)
     }
 
@@ -111,14 +139,14 @@ final class AppShellPolicyTests: XCTestCase {
 
         coordinator.requestOpen()
         coordinator.completeOpening()
-        XCTAssertTrue(session.isRunning)
+        XCTAssertFalse(session.isRunning)
 
         coordinator.requestClose()
         coordinator.completeClosing()
 
         XCTAssertTrue(panel === coordinator.panel)
         XCTAssertFalse(session.isRunning)
-        XCTAssertTrue(panel.styleMask.contains(.nonactivatingPanel))
+        XCTAssertFalse(panel.styleMask.contains(.nonactivatingPanel))
         XCTAssertEqual(panel.level, .floating)
     }
 
@@ -169,7 +197,7 @@ final class AppShellPolicyTests: XCTestCase {
         XCTAssertTrue(coordinator.panel.isTerminalPresented)
         XCTAssertEqual(coordinator.panel.level, .normal)
         coordinator.completeOpening()
-        XCTAssertTrue(session.isRunning)
+        XCTAssertFalse(session.isRunning)
     }
 
     func testClickingOutsideIdleMikuRegionDoesNotOpenThePanel() throws {
@@ -196,7 +224,7 @@ final class AppShellPolicyTests: XCTestCase {
         coordinator.panel.sendEvent(event)
 
         XCTAssertFalse(coordinator.panel.isTerminalPresented)
-        XCTAssertTrue(coordinator.panel.styleMask.contains(.nonactivatingPanel))
+        XCTAssertFalse(coordinator.panel.styleMask.contains(.nonactivatingPanel))
     }
 
     func testAgentCoordinatorDoesNotInstallHiddenWorkspaceShortcuts() {
@@ -320,5 +348,119 @@ final class AppShellPolicyTests: XCTestCase {
         window.sendEvent(event)
 
         XCTAssertTrue(host.hasDirectTerminalFocus)
+    }
+
+    func testActiveWorkspaceRoutesComposerClickToNativeTextInput() throws {
+        let coordinator = MikuPanelCoordinator(
+            screenFrame: CGRect(x: 0, y: 0, width: 1_728, height: 1_117),
+            terminalSession: TerminalSessionModel(
+                persistence: TerminalSessionPersistence(url: nil),
+                shell: "/bin/sh"
+            ),
+            ordersFront: false
+        )
+        coordinator.requestOpen()
+        coordinator.completeOpening()
+
+        let panel = coordinator.panel
+        panel.makeKeyAndOrderFront(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        panel.layoutIfNeeded()
+        panel.contentView?.layoutSubtreeIfNeeded()
+
+        let clickPoint = CGPoint(x: 650, y: 139)
+        let event = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: clickPoint,
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: panel.windowNumber,
+            context: nil,
+            eventNumber: 1,
+            clickCount: 1,
+            pressure: 1
+        ))
+
+        panel.sendEvent(event)
+
+        XCTAssertTrue(
+            panel.firstResponder is NSTextView,
+            "Clicking the visible composer field must focus its native text input."
+        )
+
+        let textEvent = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown,
+            location: clickPoint,
+            modifierFlags: [],
+            timestamp: 0.1,
+            windowNumber: panel.windowNumber,
+            context: nil,
+            characters: "x",
+            charactersIgnoringModifiers: "x",
+            isARepeat: false,
+            keyCode: 7
+        ))
+        panel.sendEvent(textEvent)
+
+        XCTAssertEqual((panel.firstResponder as? NSTextView)?.string, "x")
+    }
+
+    func testActiveWorkspaceProviderClickOpensPickerPopover() throws {
+        let coordinator = MikuPanelCoordinator(
+            screenFrame: CGRect(x: 0, y: 0, width: 1_728, height: 1_117),
+            terminalSession: TerminalSessionModel(
+                persistence: TerminalSessionPersistence(url: nil),
+                shell: "/bin/sh"
+            ),
+            ordersFront: false
+        )
+        coordinator.requestOpen()
+        coordinator.completeOpening()
+        let panel = coordinator.panel
+        panel.makeKeyAndOrderFront(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        panel.layoutIfNeeded()
+        panel.contentView?.layoutSubtreeIfNeeded()
+
+        let hit = panel.contentView?.hitTest(CGPoint(x: 300, y: 139))
+        XCTAssertNotNil(hit, "The provider control must remain in the active panel hit-test tree.")
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(
+                with: type,
+                location: CGPoint(x: 300, y: 139),
+                modifierFlags: [],
+                timestamp: 0,
+                windowNumber: panel.windowNumber,
+                context: nil,
+                eventNumber: 2,
+                clickCount: 1,
+                pressure: type == .leftMouseDown ? 1 : 0
+            ))
+            panel.sendEvent(event)
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertTrue(
+            NSApp.windows.contains { String(describing: type(of: $0)).contains("TUINSWindow") },
+            "Clicking the provider control must open its picker popover."
+        )
+    }
+
+    func testCompletingOpeningFocusesTheComposerWhenPanelIsFrontmost() {
+        let coordinator = MikuPanelCoordinator(
+            screenFrame: CGRect(x: 0, y: 0, width: 1_728, height: 1_117),
+            terminalSession: TerminalSessionModel(
+                persistence: TerminalSessionPersistence(url: nil),
+                shell: "/bin/sh"
+            )
+        )
+
+        coordinator.requestOpen()
+        coordinator.completeOpening()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+
+        XCTAssertTrue(
+            coordinator.panel.firstResponder is NSTextView,
+            "Opening the frontmost workspace must focus its prompt input."
+        )
     }
 }

@@ -71,6 +71,118 @@ final class TerminalSessionModelTests: XCTestCase {
         }
     }
 
+    func testWorkingDirectoryCanBeChangedBeforeStartingASession() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("miku-code-directory-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let session = TerminalSessionModel(
+            persistence: TerminalSessionPersistence(url: nil),
+            shell: "/bin/sh"
+        )
+
+        XCTAssertTrue(session.setWorkingDirectory(directory))
+        XCTAssertEqual(session.workingDirectoryPath, directory.standardizedFileURL.path)
+    }
+
+    func testWorkingDirectoryCannotChangeWhileSessionIsRunning() {
+        let session = TerminalSessionModel(
+            persistence: TerminalSessionPersistence(url: nil),
+            shell: "/bin/sh"
+        )
+        let originalPath = session.workingDirectoryPath
+        session.start()
+        defer { session.stop() }
+
+        let alternateDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("miku-code-directory-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: alternateDirectory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: alternateDirectory) }
+
+        XCTAssertFalse(session.setWorkingDirectory(alternateDirectory))
+        XCTAssertEqual(session.workingDirectoryPath, originalPath)
+        XCTAssertEqual(session.statusText, "DIRECTORY LOCKED")
+    }
+
+    func testExplicitWorkingDirectoryWinsOverPersistedDirectory() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("miku-code-directory-\(UUID().uuidString)", isDirectory: true)
+        let persistedDirectory = root.appendingPathComponent("persisted", isDirectory: true)
+        let selectedDirectory = root.appendingPathComponent("selected", isDirectory: true)
+        try FileManager.default.createDirectory(at: persistedDirectory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: selectedDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let persistenceURL = root.appendingPathComponent("session.json")
+        let persistence = TerminalSessionPersistence(url: persistenceURL)
+        try persistence.save(PersistedTerminalSession(
+            shell: "/bin/sh",
+            columns: 80,
+            rows: 24,
+            snapshot: TerminalSnapshot(lines: [TerminalLine()]),
+            workingDirectory: persistedDirectory.path
+        ))
+
+        let session = TerminalSessionModel(persistence: persistence, shell: "/bin/sh")
+        XCTAssertTrue(session.setWorkingDirectory(selectedDirectory))
+        session.start()
+        defer { session.stop() }
+
+        XCTAssertEqual(session.workingDirectoryPath, selectedDirectory.standardizedFileURL.path)
+    }
+
+    func testPersistedWorkingDirectoryIsPublishedBeforeSessionStarts() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("miku-code-directory-(UUID().uuidString)", isDirectory: true)
+        let persistedDirectory = root.appendingPathComponent("persisted", isDirectory: true)
+        try FileManager.default.createDirectory(at: persistedDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let persistence = TerminalSessionPersistence(url: root.appendingPathComponent("session.json"))
+        try persistence.save(PersistedTerminalSession(
+            shell: "/bin/sh",
+            columns: 80,
+            rows: 24,
+            snapshot: TerminalSnapshot(lines: [TerminalLine()]),
+            workingDirectory: persistedDirectory.path
+        ))
+
+        let session = TerminalSessionModel(persistence: persistence, shell: "/bin/sh")
+        XCTAssertEqual(session.workingDirectoryPath, persistedDirectory.standardizedFileURL.path)
+    }
+
+    func testInteractiveCdUpdatesPublishedWorkingDirectory() async throws {
+        let session = TerminalSessionModel(
+            persistence: TerminalSessionPersistence(url: nil),
+            shell: "/bin/sh"
+        )
+        session.start()
+        defer { session.stop() }
+
+        session.sendRawInput(Data("cd /tmp\n".utf8))
+        try await waitUntil {
+            session.workingDirectoryPath == "/private/tmp" || session.workingDirectoryPath == "/tmp"
+        }
+    }
+
+    func testBracketedPasteCdUpdatesPublishedWorkingDirectory() async throws {
+        let session = TerminalSessionModel(
+            persistence: TerminalSessionPersistence(url: nil),
+            shell: "/bin/sh"
+        )
+        session.start()
+        defer { session.stop() }
+
+        session.submit("printf '\\033[?2004h'")
+        try await waitUntil { session.isBracketedPasteEnabled }
+        session.sendPaste(Data("cd /tmp\n".utf8))
+
+        try await waitUntil {
+            session.workingDirectoryPath == "/private/tmp" || session.workingDirectoryPath == "/tmp"
+        }
+    }
+
     func testNaturalExitPersistsAllOutputBeforeExitStatus() async throws {
         let marker = "__MIKU_NATURAL_EXIT_PERSISTED__"
         let url = FileManager.default.temporaryDirectory
