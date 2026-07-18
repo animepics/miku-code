@@ -156,6 +156,14 @@ final class PresentationLayoutTests: XCTestCase {
                 metrics.mikuFrame.height,
                 metrics.terminalFrame.height * 0.88
             )
+            XCTAssertTrue(
+                metrics.terminalFrame.intersection(metrics.mikuFrame).isNull,
+                "The Miku close target must never cover the coding workspace."
+            )
+            XCTAssertGreaterThanOrEqual(
+                metrics.mikuFrame.minX - metrics.terminalFrame.maxX,
+                MikuVisualTokens.mikuWorkspaceGap
+            )
         }
     }
 

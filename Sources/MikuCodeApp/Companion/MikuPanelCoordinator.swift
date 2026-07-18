@@ -286,7 +286,9 @@ final class OverlayHitTestView: NSView {
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        if idlePassthroughEnabled, !interactiveRegion.contains(point) {
+        let fallbackRegion = PresentationLayout.metrics(in: bounds.size).idleEntryFrame
+        let activeRegion = interactiveRegion.isEmpty ? fallbackRegion : interactiveRegion
+        if idlePassthroughEnabled, !activeRegion.contains(point) {
             return nil
         }
         return super.hitTest(point)
