@@ -18,6 +18,24 @@ enum AgentProvider: String, CaseIterable, Identifiable {
         }
     }
 
+    var tint: Color {
+        switch self {
+        case .codex: Color(red: 0.720, green: 0.780, blue: 0.860)
+        case .claude: Color(red: 1.000, green: 0.590, blue: 0.300)
+        case .pi: Color(red: 0.740, green: 0.520, blue: 1.000)
+        case .openCode: Color(red: 0.400, green: 0.880, blue: 0.650)
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .codex: "circle.hexagongrid.fill"
+        case .claude: "sun.max.fill"
+        case .pi: "circle.grid.cross.fill"
+        case .openCode: "chevron.left.forwardslash.chevron.right"
+        }
+    }
+
     var supportsApproval: Bool {
         self == .codex || self == .claude
     }
@@ -35,6 +53,22 @@ enum AgentApproval: String, CaseIterable, Identifiable {
         case .plan: "Plan"
         case .accept: "Accept"
         case .auto: "Auto"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .plan: Color(red: 0.640, green: 0.610, blue: 1.000)
+        case .accept: Color(red: 0.310, green: 0.820, blue: 1.000)
+        case .auto: Color(red: 1.000, green: 0.690, blue: 0.300)
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .plan: "map.fill"
+        case .accept: "checkmark.shield.fill"
+        case .auto: "bolt.fill"
         }
     }
 }

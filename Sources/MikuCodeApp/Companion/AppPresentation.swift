@@ -185,7 +185,7 @@ enum TerminalBubbleLayout {
         let inset = MikuVisualTokens.space6
         let width = max(1, size.width)
         let height = max(1, size.height)
-        let minimumMikuRail = max(120, width * 0.10)
+        let minimumMikuRail = max(120, width * 0.10) + MikuVisualTokens.mikuWorkspaceGap
         let frame = CGRect(
             x: inset,
             y: inset,
@@ -266,7 +266,7 @@ enum PresentationLayout {
         let width = max(1, size.width)
         let height = max(1, size.height)
         let mikuMaxX = width - MikuVisualTokens.space4
-        let mikuMinX = terminalFrame.maxX - MikuVisualTokens.space4
+        let mikuMinX = min(mikuMaxX - 1, terminalFrame.maxX + MikuVisualTokens.mikuWorkspaceGap)
         let mikuHeight = terminalFrame.height * 0.92
         return CGRect(
             x: mikuMinX,
@@ -292,6 +292,7 @@ enum MikuVisualTokens {
     static let idleBreathingDuration = 3.6
     static let pressDuration = 0.12
     static let terminalResizeHitSize: CGFloat = 12
+    static let mikuWorkspaceGap: CGFloat = 18
     static let terminalFontSize: CGFloat = 13
     static let terminalPaddingX: CGFloat = 16
     static let terminalPaddingY: CGFloat = 12

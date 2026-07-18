@@ -163,9 +163,40 @@ final class AppShellPolicyTests: XCTestCase {
         ))
 
         coordinator.panel.sendEvent(down)
+        XCTAssertFalse(coordinator.panel.isTerminalPresented)
         coordinator.panel.sendEvent(up)
 
+        XCTAssertTrue(coordinator.panel.isTerminalPresented)
         XCTAssertEqual(coordinator.panel.level, .normal)
+        coordinator.completeOpening()
+        XCTAssertTrue(session.isRunning)
+    }
+
+    func testClickingOutsideIdleMikuRegionDoesNotOpenThePanel() throws {
+        let coordinator = MikuPanelCoordinator(
+            screenFrame: CGRect(x: 0, y: 0, width: 1_280, height: 800),
+            terminalSession: TerminalSessionModel(
+                persistence: TerminalSessionPersistence(url: nil),
+                shell: "/bin/sh"
+            ),
+            ordersFront: false
+        )
+        let event = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseUp,
+            location: CGPoint(x: 80, y: 80),
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: coordinator.panel.windowNumber,
+            context: nil,
+            eventNumber: 0,
+            clickCount: 1,
+            pressure: 1
+        ))
+
+        coordinator.panel.sendEvent(event)
+
+        XCTAssertFalse(coordinator.panel.isTerminalPresented)
+        XCTAssertTrue(coordinator.panel.styleMask.contains(.nonactivatingPanel))
     }
 
     func testAgentCoordinatorDoesNotInstallHiddenWorkspaceShortcuts() {

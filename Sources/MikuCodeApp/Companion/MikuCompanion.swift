@@ -11,36 +11,34 @@ struct MikuEntryButton: View {
     var body: some View {
         ZStack(alignment: .top) {
             Button(action: openTerminal) {
-                MikuCompanion(scale: .idle, looksAtUser: isHovering)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ZStack(alignment: .top) {
+                    MikuCompanion(scale: .idle, looksAtUser: isHovering)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if isHovering {
+                        Image(systemName: "terminal")
+                            .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(MikuVisualTokens.terminalText)
+                            .frame(width: 58, height: 42)
+                            .background(MiniTerminalBubbleShape().fill(MikuVisualTokens.bubbleTop))
+                            .overlay {
+                                MiniTerminalBubbleShape().stroke(
+                                    MikuVisualTokens.mikuTeal.opacity(0.95),
+                                    lineWidth: 1.5
+                                )
+                            }
+                            .offset(y: 2)
+                            .transition(
+                                reduceMotion
+                                    ? .identity
+                                    : .move(edge: .bottom).combined(with: .opacity)
+                            )
+                            .accessibilityHidden(true)
+                    }
+                }
             }
             .buttonStyle(.plain)
             .contentShape(Rectangle())
             .accessibilityLabel("Open MikuCode terminal")
-
-            if isHovering {
-                Button(action: openTerminal) {
-                    Image(systemName: "terminal")
-                        .font(.system(size: 15, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(MikuVisualTokens.terminalText)
-                        .frame(width: 58, height: 42)
-                        .background(MiniTerminalBubbleShape().fill(MikuVisualTokens.bubbleTop))
-                        .overlay {
-                            MiniTerminalBubbleShape().stroke(
-                                MikuVisualTokens.mikuTeal.opacity(0.95),
-                                lineWidth: 1.5
-                            )
-                        }
-                }
-                .buttonStyle(.plain)
-                .offset(y: 2)
-                .transition(
-                    reduceMotion
-                        ? .identity
-                        : .move(edge: .bottom).combined(with: .opacity)
-                )
-                .accessibilityLabel("Open terminal")
-            }
         }
         .padding(MikuVisualTokens.space2)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -82,9 +80,6 @@ struct MikuCompanion: View {
         case active
     }
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isFloating = false
-    @State private var isBreathing = false
     let scale: Scale
     let looksAtUser: Bool
 
@@ -117,41 +112,17 @@ struct MikuCompanion: View {
             .interpolation(.high)
             .scaledToFit()
             .scaleEffect(scale == .idle ? 1.16 : 1, anchor: .bottom)
-            .scaleEffect(scale == .idle && isBreathing ? 1.006 : 1, anchor: .bottom)
             .scaleEffect(looksAtUser ? 1.035 : 1, anchor: .bottom)
             .saturation(scale == .idle ? 0.98 : 1)
             .brightness(looksAtUser ? 0.025 : 0)
-            .offset(y: floatingOffset)
-            .rotationEffect(.degrees(scale == .idle && isBreathing ? 0.3 : -0.3))
             .shadow(
                 color: MikuVisualTokens.mikuTeal.opacity(scale == .idle ? 0.14 : 0.10),
                 radius: scale == .idle ? 12 : 18
             )
             .animation(
-                reduceMotion ? nil : .easeInOut(duration: 0.18),
+                .easeInOut(duration: 0.18),
                 value: looksAtUser
             )
-            .onAppear { updateMotion() }
-            .onChange(of: reduceMotion) { _, _ in updateMotion() }
-    }
-
-    private var floatingOffset: CGFloat {
-        guard scale == .idle, !reduceMotion else { return 0 }
-        return isFloating ? -2 : 1
-    }
-
-    private func updateMotion() {
-        guard scale == .idle, !reduceMotion else {
-            isFloating = false
-            isBreathing = false
-            return
-        }
-        withAnimation(.easeInOut(duration: MikuVisualTokens.idleFloatDuration).repeatForever(autoreverses: true)) {
-            isFloating = true
-        }
-        withAnimation(.easeInOut(duration: MikuVisualTokens.idleBreathingDuration).repeatForever(autoreverses: true)) {
-            isBreathing = true
-        }
     }
 }
 
