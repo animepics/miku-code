@@ -133,6 +133,55 @@ final class PresentationLayoutTests: XCTestCase {
         )
     }
 
+    func testWorkspacePresentsOnTheDisplayTheIdleMikuOccupies() {
+        let builtIn = CGRect(x: 0, y: 0, width: 1_728, height: 1_117)
+        let external = CGRect(x: 1_728, y: -152, width: 1_920, height: 1_080)
+        let externalVisible = external.insetBy(dx: 0, dy: 12)
+
+        // Window created on the built-in display, Miku now on the external one:
+        // the presentation must move it to the external display's visible frame.
+        XCTAssertEqual(
+            WorkspaceDisplayPlacement.frameForPresentation(
+                windowScreenFrame: builtIn,
+                targetScreenFrame: external,
+                targetVisibleFrame: externalVisible,
+                isFullScreen: false
+            ),
+            externalVisible
+        )
+
+        // A window that has never been on screen also moves to Miku's display.
+        XCTAssertEqual(
+            WorkspaceDisplayPlacement.frameForPresentation(
+                windowScreenFrame: nil,
+                targetScreenFrame: external,
+                targetVisibleFrame: externalVisible,
+                isFullScreen: false
+            ),
+            externalVisible
+        )
+
+        // Same display: keep the user's manually adjusted frame.
+        XCTAssertNil(
+            WorkspaceDisplayPlacement.frameForPresentation(
+                windowScreenFrame: external,
+                targetScreenFrame: external,
+                targetVisibleFrame: externalVisible,
+                isFullScreen: false
+            )
+        )
+
+        // Never fight an in-flight full-screen transition.
+        XCTAssertNil(
+            WorkspaceDisplayPlacement.frameForPresentation(
+                windowScreenFrame: builtIn,
+                targetScreenFrame: external,
+                targetVisibleFrame: externalVisible,
+                isFullScreen: true
+            )
+        )
+    }
+
     func testAdaptiveMetricsKeepTerminalLargeAndMikuFarRight() {
         let displaySizes = [
             CGSize(width: 1_024, height: 768),
