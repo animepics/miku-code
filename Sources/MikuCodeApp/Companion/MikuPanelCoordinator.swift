@@ -5,9 +5,9 @@ import SwiftUI
 @MainActor
 final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
     let panel: MikuPanel
+    private(set) var workspaceWindow: WorkspaceWindow?
 
-    private let terminalSession: TerminalSessionModel
-    private let agentWorkspace = AgentWorkspaceModel()
+    private let sessionStore: WorkspaceSessionStore
     private let presentation: AppPresentationStore
     private let hitTestView: OverlayHitTestView
     private let ordersFront: Bool
@@ -21,10 +21,12 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
         ordersFront: Bool = true
     ) {
         self.screenFrame = screenFrame
-        self.terminalSession = terminalSession
+        // nil in production: the store restores persisted threads (or starts
+        // empty, showing the new-thread pane). Injected terminals are for tests.
+        let initialTerminal = terminalSession
             ?? (terminalWorkspace?.focusedSession as? TerminalSessionModel)
-            ?? TerminalSessionModel()
-        presentation = AppPresentationStore(terminalLifecycle: self.terminalSession)
+        sessionStore = WorkspaceSessionStore(initialTerminal: initialTerminal)
+        presentation = AppPresentationStore(terminalLifecycle: sessionStore)
         self.ordersFront = ordersFront
         panel = MikuPanel(
             contentRect: screenFrame,
@@ -39,7 +41,7 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
 
         configurePanelBase()
         installRootView()
-        configurePanel(for: .idle)
+        configurePanelIdle()
         if ordersFront {
             panel.orderFrontRegardless()
         }
@@ -48,27 +50,43 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
     func requestOpen() {
         guard presentation.requestOpen() else { return }
         refreshScreenFrameFromPanel()
-        configurePanel(for: .opening)
+        let window = ensureWorkspaceWindow()
+        workspacePresentedAt = ProcessInfo.processInfo.systemUptime
+        panel.orderOut(nil)
         guard ordersFront else { return }
         NSApplication.shared.activate(ignoringOtherApps: true)
-        panel.makeKeyAndOrderFront(nil)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    /// Close requested by clicking the workspace Miku. The click that opened the
+    /// workspace lands on the same screen region the Miku close target appears
+    /// in, and stale/replayed events from that press can fire the close button
+    /// right after presentation. Only honor closes backed by a fresh mouse event
+    /// that genuinely happened inside the presented workspace window.
+    private var workspacePresentedAt: TimeInterval = 0
+
+    func requestCloseFromMikuTarget() {
+        guard let event = NSApplication.shared.currentEvent,
+              event.window === workspaceWindow,
+              event.timestamp > workspacePresentedAt else { return }
+        requestClose()
     }
 
     func completeOpening() {
-        guard presentation.finishOpening() else { return }
-        configurePanel(for: .terminal)
-        guard ordersFront else { return }
-        panel.makeKeyAndOrderFront(nil)
+        _ = presentation.finishOpening()
     }
 
     func requestClose() {
         guard presentation.requestClose() else { return }
-        configurePanel(for: .closing)
+        if let workspaceWindow, workspaceWindow.styleMask.contains(.fullScreen) {
+            workspaceWindow.toggleFullScreen(nil)
+        }
     }
 
     func completeClosing() {
         guard presentation.finishClosing() else { return }
-        configurePanel(for: .idle, idleLevel: .floating)
+        workspaceWindow?.orderOut(nil)
+        configurePanelIdle(level: .floating)
         guard ordersFront else { return }
         panel.orderFrontRegardless()
     }
@@ -81,7 +99,12 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
 
     func revealFromDock() {
         guard presentation.state == .idle else {
-            panel.makeKeyAndOrderFront(nil)
+            if let workspaceWindow {
+                if workspaceWindow.isMiniaturized {
+                    workspaceWindow.deminiaturize(nil)
+                }
+                workspaceWindow.makeKeyAndOrderFront(nil)
+            }
             return
         }
         panel.level = .floating
@@ -97,6 +120,10 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
 
     func shutdown() {
         _ = presentation.requestClose()
+        // Termination does not run the closing animation task, so stop the
+        // threads directly: each terminal saves its snapshot and the store
+        // persists the thread index.
+        sessionStore.stop()
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -130,12 +157,7 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
     private func installRootView() {
         let root = MikuRootView(
             presentation: presentation,
-            terminalSession: terminalSession,
-            agentWorkspace: agentWorkspace,
-            onOpen: { [weak self] in self?.requestOpen() },
-            onOpeningComplete: { [weak self] in self?.completeOpening() },
-            onClose: { [weak self] in self?.requestClose() },
-            onClosingComplete: { [weak self] in self?.completeClosing() }
+            onOpen: { [weak self] in self?.requestOpen() }
         )
         let hostingView = NSHostingView(rootView: root)
         hostingView.translatesAutoresizingMaskIntoConstraints = false
@@ -150,22 +172,29 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
         self.hostingView = hostingView
     }
 
-    private func configurePanel(
-        for state: PresentationState,
-        idleLevel: NSWindow.Level? = nil
-    ) {
-        panel.isTerminalPresented = state != .idle
-        hitTestView.idlePassthroughEnabled = state == .idle
+    private func ensureWorkspaceWindow() -> WorkspaceWindow {
+        if let workspaceWindow { return workspaceWindow }
+        let contentFrame = (panel.screen ?? NSScreen.main)?.visibleFrame ?? screenFrame
+        let window = WorkspaceWindow(contentRect: contentFrame)
+        window.delegate = self
+        window.onCloseRequest = { [weak self] in self?.requestClose() }
+        let root = WorkspaceRootView(
+            presentation: presentation,
+            sessionStore: sessionStore,
+            onOpeningComplete: { [weak self] in self?.completeOpening() },
+            onClose: { [weak self] in self?.requestCloseFromMikuTarget() },
+            onClosingComplete: { [weak self] in self?.completeClosing() }
+        )
+        window.contentView = NSHostingView(rootView: root)
+        workspaceWindow = window
+        return window
+    }
 
-        if state == .idle {
-            panel.styleMask = [.borderless, .nonactivatingPanel]
-            panel.level = idleLevel ?? Self.desktopCompanionLevel
-            panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
-        } else {
-            panel.styleMask = [.borderless]
-            panel.level = .normal
-            panel.collectionBehavior = [.moveToActiveSpace]
-        }
+    private func configurePanelIdle(level: NSWindow.Level? = nil) {
+        panel.styleMask = [.borderless, .nonactivatingPanel]
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.level = level ?? Self.desktopCompanionLevel
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         panel.setFrame(screenFrame, display: true)
         updateIdleInteractiveRegion()
     }
@@ -194,19 +223,11 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
 }
 
 final class MikuPanel: NSPanel {
-    var isTerminalPresented = false
     var onCloseRequest: (() -> Void)?
     var onIdleEntryClick: ((NSPoint) -> Void)?
-    var onSplitRight: (() -> Void)?
-    var onSplitBottom: (() -> Void)?
-    var onNewTab: (() -> Void)?
 
     override var canBecomeKey: Bool {
         true
-    }
-
-    override var canBecomeMain: Bool {
-        isTerminalPresented
     }
 
     override init(
@@ -235,30 +256,8 @@ final class MikuPanel: NSPanel {
 
     override func sendEvent(_ event: NSEvent) {
         super.sendEvent(event)
-        guard event.type == .leftMouseUp, !isTerminalPresented else { return }
+        guard event.type == .leftMouseUp else { return }
         onIdleEntryClick?(event.locationInWindow)
-    }
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if isTerminalPresented, let action = TerminalWorkspaceShortcut.action(for: event) {
-            switch action {
-            case .newTab:
-                guard let onNewTab else { return super.performKeyEquivalent(with: event) }
-                onNewTab()
-            case .splitRight:
-                guard let onSplitRight else { return super.performKeyEquivalent(with: event) }
-                onSplitRight()
-            case .splitBottom:
-                guard let onSplitBottom else { return super.performKeyEquivalent(with: event) }
-                onSplitBottom()
-            }
-            return true
-        }
-        if PanelCloseKey.matches(event) {
-            onCloseRequest?()
-            return true
-        }
-        return super.performKeyEquivalent(with: event)
     }
 }
 
@@ -288,7 +287,13 @@ final class OverlayHitTestView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         let fallbackRegion = PresentationLayout.metrics(in: bounds.size).idleEntryFrame
         let activeRegion = interactiveRegion.isEmpty ? fallbackRegion : interactiveRegion
-        if idlePassthroughEnabled, !activeRegion.contains(point) {
+        // `point` arrives in the superview's (unflipped, bottom-left) space, but
+        // interactiveRegion lives in this flipped view's space. Convert for the
+        // containment check only — otherwise the region is vertically mirrored
+        // and clicks on idle Miku pass straight through. super.hitTest still
+        // needs the original, unconverted point.
+        let localPoint = superview.map { convert(point, from: $0) } ?? point
+        if idlePassthroughEnabled, !activeRegion.contains(localPoint) {
             return nil
         }
         return super.hitTest(point)

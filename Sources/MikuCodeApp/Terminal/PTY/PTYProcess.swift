@@ -217,6 +217,19 @@ final class PTYProcess: @unchecked Sendable {
         }
     }
 
+    /// The process group of the interactive shell itself. `forkpty` makes the
+    /// child a session leader (via `login_tty`/`setsid`), so its process-group
+    /// id equals its pid.
+    var shellProcessGroup: pid_t { processID }
+
+    /// The PTY's current foreground process group, or a negative value when the
+    /// descriptor is closed/unavailable. While the shell sits at its prompt this
+    /// equals `shellProcessGroup`; while a launched job (e.g. an agent) runs it is
+    /// that job's process group. Read-only probe: does not touch input/output.
+    func foregroundProcessGroup() -> pid_t {
+        tcgetpgrp(masterFileDescriptor)
+    }
+
     func resize(columns: Int, rows: Int) throws {
         guard isProcessActive else { throw TerminalSessionError.notRunning }
         guard columns > 0, rows > 0 else { throw TerminalSessionError.invalidSize }

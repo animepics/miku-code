@@ -138,8 +138,6 @@ struct TerminalPanel: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Local shell terminal")
         .accessibilityHint("Direct keyboard input. Output is selectable.")
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onFocus)
     }
 
     private var visibleCursor: TerminalCursor? {
@@ -315,6 +313,7 @@ struct TerminalResizeHandles: View {
             handle(.right)
                 .frame(width: MikuVisualTokens.terminalResizeHitSize)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                .padding(.trailing, SpeechBubbleShape.maxTailWidth)
             handle(.topLeft)
                 .frame(
                     width: MikuVisualTokens.terminalResizeHitSize * 2,
@@ -327,6 +326,7 @@ struct TerminalResizeHandles: View {
                     height: MikuVisualTokens.terminalResizeHitSize * 2
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                .padding(.trailing, SpeechBubbleShape.maxTailWidth)
             handle(.bottomLeft)
                 .frame(
                     width: MikuVisualTokens.terminalResizeHitSize * 2,
@@ -339,6 +339,7 @@ struct TerminalResizeHandles: View {
                     height: MikuVisualTokens.terminalResizeHitSize * 2
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .padding(.trailing, SpeechBubbleShape.maxTailWidth)
         }
         .accessibilityHidden(true)
     }
@@ -447,8 +448,12 @@ struct TerminalHeader: View {
 }
 
 struct SpeechBubbleShape: Shape {
+    // Maximum trailing inset the tail carves out of the bubble body; content and
+    // trailing-aligned controls must stay clear of this zone.
+    static let maxTailWidth: CGFloat = 40
+
     func path(in rect: CGRect) -> Path {
-        let tailWidth = min(40, rect.width * 0.055)
+        let tailWidth = min(Self.maxTailWidth, rect.width * 0.055)
         let tailHalfHeight = min(34, rect.height * 0.055)
         let radius = min(30, rect.height * 0.08)
         let bubbleMaxX = rect.maxX - tailWidth

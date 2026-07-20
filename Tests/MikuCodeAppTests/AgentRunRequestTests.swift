@@ -39,6 +39,182 @@ final class AgentRunRequestTests: XCTestCase {
     func testRejectsUnsupportedProviderAndTerminalControlCharacters() {
         XCTAssertNil(AgentRunRequest(provider: .pi, approval: .auto, prompt: "inspect"))
         XCTAssertNil(AgentRunRequest(provider: .codex, approval: .accept, prompt: "stop\u{0003}now"))
+        // ESC (used by terminal escape sequences) must still be rejected even
+        // though newline and tab are now allowed.
+        XCTAssertNil(AgentRunRequest(provider: .codex, approval: .accept, prompt: "esc\u{001B}[2J"))
+    }
+
+    func testAllowsMultiLinePromptAndQuotesNewlinesLiterally() throws {
+        let request = try XCTUnwrap(AgentRunRequest(
+            provider: .codex,
+            approval: .accept,
+            prompt: "first line\nsecond line\twith tab"
+        ))
+
+        // POSIX single quotes keep newline and tab literal, so the two-line prompt
+        // survives the shell wrapping intact as a single argument.
+        XCTAssertEqual(
+            request.shellCommand,
+            "codex exec --sandbox workspace-write 'first line\nsecond line\twith tab'"
+        )
+    }
+
+    func testRunGateBlocksSecondSubmissionWhileAgentRuns() {
+        let probe = ForegroundStateProbe()
+        let workspace = AgentWorkspaceModel(
+            startRequest: { _, _ in
+                TerminalAgentInputSubmission(delivery: .delivered, deliveryToken: UUID())
+            },
+            isForegroundCommandRunning: { _ in probe.isRunning }
+        )
+        let terminal = TerminalSessionModel(
+            persistence: TerminalSessionPersistence(url: nil),
+            shell: "/bin/sh"
+        )
+        workspace.prompt = "run A"
+
+        workspace.submit(to: terminal)
+
+        XCTAssertEqual(workspace.runLifecycle, .running)
+        XCTAssertFalse(workspace.isRunGateOpen)
+        XCTAssertEqual(workspace.submittedPrompts.map(\.text), ["run A"])
+
+        workspace.prompt = "run B"
+        workspace.submit(to: terminal)
+
+        XCTAssertEqual(workspace.submittedPrompts.map(\.text), ["run A"])
+        XCTAssertEqual(workspace.submissionError, "An agent run is already in progress.")
+    }
+
+    func testRunReturnsToIdleWhenForegroundReturnsToShell() {
+        let probe = ForegroundStateProbe()
+        let workspace = AgentWorkspaceModel(
+            startRequest: { _, _ in
+                TerminalAgentInputSubmission(delivery: .delivered, deliveryToken: UUID())
+            },
+            isForegroundCommandRunning: { _ in probe.isRunning }
+        )
+        let terminal = TerminalSessionModel(
+            persistence: TerminalSessionPersistence(url: nil),
+            shell: "/bin/sh"
+        )
+        workspace.prompt = "run A"
+        workspace.submit(to: terminal)
+
+        // Startup race: the shell echoes the command line before it forks the
+        // agent, so foreground is still the shell — this must NOT end the run.
+        probe.isRunning = false
+        terminal.onOutputFlush?()
+        XCTAssertEqual(workspace.runLifecycle, .running)
+
+        // Agent takes the PTY foreground.
+        probe.isRunning = true
+        terminal.onOutputFlush?()
+        XCTAssertEqual(workspace.runLifecycle, .running)
+
+        // Agent exits, the shell reclaims the foreground and redraws its prompt.
+        probe.isRunning = false
+        terminal.onOutputFlush?()
+        XCTAssertEqual(workspace.runLifecycle, .idle)
+        XCTAssertTrue(workspace.isRunGateOpen)
+    }
+
+    func testRunResolvesAfterStartupGraceWhenAgentNeverTakesForeground() {
+        let probe = ForegroundStateProbe()
+        probe.isRunning = false
+        let workspace = AgentWorkspaceModel(
+            startRequest: { _, _ in
+                TerminalAgentInputSubmission(delivery: .delivered, deliveryToken: UUID())
+            },
+            isForegroundCommandRunning: { _ in probe.isRunning },
+            runStartupGrace: .zero
+        )
+        let terminal = TerminalSessionModel(
+            persistence: TerminalSessionPersistence(url: nil),
+            shell: "/bin/sh"
+        )
+        workspace.prompt = "run missing-binary"
+        workspace.submit(to: terminal)
+        XCTAssertEqual(workspace.runLifecycle, .running)
+
+        // The binary never launches ("command not found"): foreground stays the
+        // shell on every flush. Past the startup grace the run must resolve
+        // instead of locking the composer forever.
+        terminal.onOutputFlush?()
+        XCTAssertEqual(workspace.runLifecycle, .idle)
+        XCTAssertTrue(workspace.isRunGateOpen)
+    }
+
+    func testRunStaysRunningWithinStartupGraceWhileForegroundIsStillShell() {
+        let probe = ForegroundStateProbe()
+        probe.isRunning = false
+        let workspace = AgentWorkspaceModel(
+            startRequest: { _, _ in
+                TerminalAgentInputSubmission(delivery: .delivered, deliveryToken: UUID())
+            },
+            isForegroundCommandRunning: { _ in probe.isRunning },
+            runStartupGrace: .seconds(60)
+        )
+        let terminal = TerminalSessionModel(
+            persistence: TerminalSessionPersistence(url: nil),
+            shell: "/bin/sh"
+        )
+        workspace.prompt = "run A"
+        workspace.submit(to: terminal)
+
+        // Within the grace window a shell-foreground flush is still the startup
+        // race, not a completion.
+        terminal.onOutputFlush?()
+        XCTAssertEqual(workspace.runLifecycle, .running)
+        XCTAssertFalse(workspace.isRunGateOpen)
+    }
+
+    func testQueuedPromptStartsRunOnlyAfterDelivery() throws {
+        let probe = ForegroundStateProbe()
+        let workspace = AgentWorkspaceModel(
+            startRequest: { _, _ in
+                TerminalAgentInputSubmission(delivery: .queued, deliveryToken: UUID())
+            },
+            isForegroundCommandRunning: { _ in probe.isRunning }
+        )
+        let terminal = TerminalSessionModel(
+            persistence: TerminalSessionPersistence(url: nil),
+            shell: "/bin/sh"
+        )
+        workspace.prompt = "queued run"
+        workspace.submit(to: terminal)
+
+        XCTAssertEqual(workspace.runLifecycle, .idle)
+        XCTAssertFalse(workspace.isRunGateOpen)
+
+        let token = try XCTUnwrap(workspace.pendingPromptDeliveryToken)
+        terminal.onInputDeliveryUpdate?(.delivered(token))
+
+        XCTAssertEqual(workspace.runLifecycle, .running)
+        XCTAssertFalse(workspace.isRunGateOpen)
+    }
+
+    func testSessionEndResetsRunToIdle() {
+        let probe = ForegroundStateProbe()
+        probe.isRunning = true
+        let workspace = AgentWorkspaceModel(
+            startRequest: { _, _ in
+                TerminalAgentInputSubmission(delivery: .delivered, deliveryToken: UUID())
+            },
+            isForegroundCommandRunning: { _ in probe.isRunning }
+        )
+        let terminal = TerminalSessionModel(
+            persistence: TerminalSessionPersistence(url: nil),
+            shell: "/bin/sh"
+        )
+        workspace.prompt = "run A"
+        workspace.submit(to: terminal)
+        XCTAssertEqual(workspace.runLifecycle, .running)
+
+        terminal.onInputDeliveryUpdate?(.sessionEnded)
+
+        XCTAssertEqual(workspace.runLifecycle, .idle)
+        XCTAssertTrue(workspace.isRunGateOpen)
     }
 
     func testDoesNotRecordPromptUntilLocalTerminalStarts() {
@@ -123,4 +299,9 @@ final class AgentRunRequestTests: XCTestCase {
         XCTAssertTrue(workspace.submittedPrompts.isEmpty)
         XCTAssertNotNil(workspace.pendingPrompt)
     }
+}
+
+@MainActor
+private final class ForegroundStateProbe {
+    var isRunning = false
 }

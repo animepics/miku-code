@@ -262,6 +262,27 @@ enum PresentationLayout {
         )
     }
 
+    /// Layout for the standard workspace window: the bubble is anchored flush
+    /// to the window's top-left (so the native traffic lights sit at the
+    /// bubble's top-left corner) and the Miku rail fills the remaining
+    /// trailing region over a transparent background.
+    static func workspaceMetrics(in size: CGSize) -> PresentationLayoutMetrics {
+        let width = max(1, size.width)
+        let height = max(1, size.height)
+        let mikuRail = max(200, width * 0.22)
+        let terminalFrame = CGRect(
+            x: 0,
+            y: 0,
+            width: max(1, width - mikuRail),
+            height: height
+        )
+        return PresentationLayoutMetrics(
+            idleEntryFrame: .zero,
+            terminalFrame: terminalFrame,
+            mikuFrame: mikuFrame(for: terminalFrame, in: size)
+        )
+    }
+
     static func mikuFrame(for terminalFrame: CGRect, in size: CGSize) -> CGRect {
         let width = max(1, size.width)
         let height = max(1, size.height)
@@ -298,7 +319,6 @@ enum MikuVisualTokens {
     static let terminalPaddingY: CGFloat = 12
     static let terminalCellLineHeight: CGFloat = 16
 
-    static let activeVeil = Color.black.opacity(0.22)
     static let bubbleTop = Color(red: 0.060, green: 0.067, blue: 0.075).opacity(0.98)
     static let bubbleBottom = Color(red: 0.025, green: 0.030, blue: 0.035).opacity(0.99)
     static let bubbleRim = Color.white.opacity(0.11)

@@ -21,6 +21,19 @@ struct TerminalBuffer: Sendable {
     private var utf8Decoder = TerminalUTF8Decoder()
     private(set) var isBracketedPasteEnabled = false
 
+    // Per-line memoization of `presentationLine` for the primary screen so that a
+    // per-flush `snapshot` only re-materializes lines that actually changed instead
+    // of every line in scrollback. `scrollbackEvicted` counts primary lines removed
+    // from the front; combined with `cacheBase` it keeps the cache aligned across
+    // trims so unchanged scrollback lines stay cache hits. Correctness never depends
+    // on the alignment: each reuse is guarded by an equality check against the cached
+    // input, so a stale/misaligned entry simply recomputes.
+    private var scrollbackEvicted = 0
+    private var cacheColumns = -1
+    private var cacheBase = 0
+    private var cachedInputs: [TerminalLine] = []
+    private var cachedOutputs: [TerminalLine] = []
+
     init(
         columns: Int = 0,
         rows: Int = 0,
@@ -37,11 +50,51 @@ struct TerminalBuffer: Sendable {
     }
 
     var snapshot: TerminalSnapshot {
-        var lines = currentLines.map { Self.presentationLine($0, columns: columns) }
-        if !fixedScreen {
-            while lines.count > 1, lines.last?.cells.isEmpty == true, !endedWithLineFeed { lines.removeLast() }
+        mutating get {
+            var lines = isAlternateScreen
+                ? alternateLines.map { Self.presentationLine($0, columns: columns) }
+                : primaryPresentationLines()
+            if !fixedScreen {
+                while lines.count > 1, lines.last?.cells.isEmpty == true, !endedWithLineFeed { lines.removeLast() }
+            }
+            return TerminalSnapshot(lines: lines)
         }
-        return TerminalSnapshot(lines: lines)
+    }
+
+    // Materializes presentation lines for the primary screen, reusing cached output
+    // for lines whose raw content is unchanged since the previous call. The equality
+    // guard makes reuse always safe; `scrollbackEvicted`/`cacheBase` only bias which
+    // cached slot each line probes so that front-trims don't force a full recompute.
+    private mutating func primaryPresentationLines() -> [TerminalLine] {
+        let lines = primaryLines
+        if cacheColumns != columns {
+            cacheColumns = columns
+            cachedInputs.removeAll(keepingCapacity: true)
+            cachedOutputs.removeAll(keepingCapacity: true)
+        }
+        var outputs = [TerminalLine]()
+        outputs.reserveCapacity(lines.count)
+        for index in lines.indices {
+            let raw = lines[index]
+            let cacheIndex = (scrollbackEvicted + index) - cacheBase
+            if cacheIndex >= 0,
+               cacheIndex < cachedInputs.count,
+               cachedInputs[cacheIndex] == raw {
+                outputs.append(cachedOutputs[cacheIndex])
+            } else {
+                outputs.append(Self.presentationLine(raw, columns: columns))
+            }
+        }
+        cacheBase = scrollbackEvicted
+        cachedInputs = lines
+        cachedOutputs = outputs
+        return outputs
+    }
+
+    private mutating func invalidatePresentationCache() {
+        cacheColumns = -1
+        cachedInputs.removeAll(keepingCapacity: true)
+        cachedOutputs.removeAll(keepingCapacity: true)
     }
 
     var visibleSnapshot: TerminalSnapshot {
@@ -88,6 +141,7 @@ struct TerminalBuffer: Sendable {
             setCursor(row: cursorPosition.line, column: cursorPosition.column)
             savedCursor = self.cursorPosition
         }
+        invalidatePresentationCache()
     }
 
     mutating func reset() {
@@ -104,6 +158,7 @@ struct TerminalBuffer: Sendable {
         utf8Decoder.reset()
         normalizeScreen()
         isBracketedPasteEnabled = false
+        invalidatePresentationCache()
     }
 
     mutating func ingest(_ string: String) { ingest(Data(string.utf8)) }
@@ -139,6 +194,7 @@ struct TerminalBuffer: Sendable {
         parser.reset()
         utf8Decoder.reset()
         normalizeScreen()
+        invalidatePresentationCache()
     }
 
     mutating func recoverFromInputDiscontinuity() {
@@ -284,7 +340,7 @@ struct TerminalBuffer: Sendable {
             alternateLines.append(TerminalLine())
         } else {
             primaryLines.append(TerminalLine())
-            if primaryLines.count > maxLines { primaryLines.removeFirst() }
+            if primaryLines.count > maxLines { primaryLines.removeFirst(); scrollbackEvicted += 1 }
         }
         cursorRow = currentLines.count - 1
     }
@@ -452,11 +508,13 @@ struct TerminalBuffer: Sendable {
             if firstCount == 0 {
                 if primaryLines.count == 1 { break }
                 primaryLines.removeFirst()
+                scrollbackEvicted += 1
                 cursorRow = max(0, cursorRow - 1)
                 continue
             }
             if primaryLines.count > 1, firstCount <= remaining {
                 primaryLines.removeFirst()
+                scrollbackEvicted += 1
                 remaining -= firstCount
                 cursorRow = max(0, cursorRow - 1)
             } else {

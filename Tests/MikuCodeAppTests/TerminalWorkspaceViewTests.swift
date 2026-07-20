@@ -85,65 +85,54 @@ final class TerminalWorkspaceViewTests: XCTestCase {
     }
 
     @MainActor
-    func testPanelShortcutRoutesToSplitCallbackWithoutASecondWindowOrInputPath() throws {
-        let panel = MikuPanel(
-            contentRect: CGRect(x: 0, y: 0, width: 640, height: 480),
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
+    func testWorkspaceShortcutRoutesToSplitCallbackWithoutASecondWindowOrInputPath() throws {
+        let window = WorkspaceWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 960, height: 640)
         )
-        panel.isTerminalPresented = true
         var rightSplits = 0
         var bottomSplits = 0
-        panel.onSplitRight = { rightSplits += 1 }
-        panel.onSplitBottom = { bottomSplits += 1 }
+        window.onSplitRight = { rightSplits += 1 }
+        window.onSplitBottom = { bottomSplits += 1 }
 
         let right = try keyEvent(characters: "d", modifiers: .command)
         let bottom = try keyEvent(characters: "d", modifiers: [.command, .shift])
         let rejected = try keyEvent(characters: "d", modifiers: [.command, .option])
 
-        XCTAssertTrue(panel.performKeyEquivalent(with: right))
-        XCTAssertTrue(panel.performKeyEquivalent(with: bottom))
-        XCTAssertFalse(panel.performKeyEquivalent(with: rejected))
+        XCTAssertTrue(window.performKeyEquivalent(with: right))
+        XCTAssertTrue(window.performKeyEquivalent(with: bottom))
+        XCTAssertFalse(window.performKeyEquivalent(with: rejected))
         XCTAssertEqual(rightSplits, 1)
         XCTAssertEqual(bottomSplits, 1)
     }
 
     @MainActor
-    func testPanelCommandTRoutesToNewTabCallbackWithoutCreatingAWindow() throws {
-        let panel = MikuPanel(
-            contentRect: CGRect(x: 0, y: 0, width: 640, height: 480),
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
+    func testWorkspaceCommandTRoutesToNewTabCallbackWithoutCreatingAWindow() throws {
+        let window = WorkspaceWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 960, height: 640)
         )
-        panel.isTerminalPresented = true
         var newTabs = 0
-        panel.onNewTab = { newTabs += 1 }
+        window.onNewTab = { newTabs += 1 }
 
         let newTab = try keyEvent(characters: "t", modifiers: .command)
         let rejected = try keyEvent(characters: "t", modifiers: [.command, .option])
 
-        XCTAssertTrue(panel.performKeyEquivalent(with: newTab))
-        XCTAssertFalse(panel.performKeyEquivalent(with: rejected))
+        XCTAssertTrue(window.performKeyEquivalent(with: newTab))
+        XCTAssertFalse(window.performKeyEquivalent(with: rejected))
         XCTAssertEqual(newTabs, 1)
     }
 
     @MainActor
-    func testPanelDoesNotRouteWorkspaceShortcutsWhileIdle() throws {
+    func testIdlePanelDoesNotRouteWorkspaceShortcuts() throws {
         let panel = MikuPanel(
             contentRect: CGRect(x: 0, y: 0, width: 640, height: 480),
             styleMask: [.borderless],
             backing: .buffered,
             defer: false
         )
-        var newTabs = 0
-        panel.onNewTab = { newTabs += 1 }
 
         let newTab = try keyEvent(characters: "t", modifiers: .command)
 
         XCTAssertFalse(panel.performKeyEquivalent(with: newTab))
-        XCTAssertEqual(newTabs, 0)
     }
 
     @MainActor

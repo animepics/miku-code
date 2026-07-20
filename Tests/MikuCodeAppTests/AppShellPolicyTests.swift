@@ -25,7 +25,7 @@ final class AppShellPolicyTests: XCTestCase {
         XCTAssertEqual(coordinator.panel.level, .floating)
     }
 
-    func testCoordinatorRetainsOnePanelAcrossOpenAndClose() {
+    func testCoordinatorRetainsOnePanelAcrossOpenAndClose() throws {
         let session = TerminalSessionModel(
             persistence: TerminalSessionPersistence(url: nil),
             shell: "/bin/sh"
@@ -50,14 +50,17 @@ final class AppShellPolicyTests: XCTestCase {
         )
         coordinator.requestOpen()
         XCTAssertTrue(originalPanel === coordinator.panel)
-        XCTAssertFalse(originalPanel.styleMask.contains(.nonactivatingPanel))
-        XCTAssertFalse(originalPanel.styleMask.contains(.titled))
-        XCTAssertEqual(originalPanel.level, .normal)
-        XCTAssertFalse(originalPanel.collectionBehavior.contains(.fullScreenAuxiliary))
+        // The idle companion keeps its non-activating overlay configuration;
+        // the presented workspace is a separate standard window.
+        XCTAssertTrue(originalPanel.styleMask.contains(.nonactivatingPanel))
+        let workspace = try XCTUnwrap(coordinator.workspaceWindow)
+        XCTAssertEqual(workspace.level, .normal)
         coordinator.requestClose()
         coordinator.completeClosing()
 
         XCTAssertTrue(originalPanel === coordinator.panel)
+        XCTAssertTrue(workspace === coordinator.workspaceWindow)
+        XCTAssertFalse(workspace.isVisible)
         XCTAssertTrue(originalPanel.styleMask.contains(.nonactivatingPanel))
         XCTAssertFalse(originalPanel.ignoresMouseEvents)
     }
@@ -74,6 +77,41 @@ final class AppShellPolicyTests: XCTestCase {
 
         root.idlePassthroughEnabled = false
         XCTAssertTrue(root.hitTest(CGPoint(x: 200, y: 200)) === hostedContent)
+    }
+
+    func testIdleHitTestConvertsClickIntoFlippedRegionSpace() throws {
+        // Install the overlay in a real window under an unflipped superview so
+        // hitTest receives points in bottom-left superview space, exactly as
+        // AppKit delivers them. The region hugs the TOP of the flipped overlay,
+        // so Miku's true on-screen click and its vertical mirror land on
+        // opposite sides of it — diverging only once hitTest converts the
+        // incoming point into this flipped view's space.
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        let container = try XCTUnwrap(window.contentView)
+        let root = OverlayHitTestView(frame: container.bounds)
+        let hostedContent = NSView(frame: root.bounds)
+        root.addSubview(hostedContent)
+        container.addSubview(root)
+        root.idlePassthroughEnabled = true
+        root.interactiveRegion = CGRect(x: 600, y: 40, width: 160, height: 120)
+
+        // Region center (680, 100) in the overlay's flipped space maps to the
+        // superview point (680, 600 - 100) = (680, 500): Miku's real position.
+        XCTAssertTrue(
+            root.hitTest(CGPoint(x: 680, y: 500)) === hostedContent,
+            "A click at Miku's real on-screen position must hit the overlay."
+        )
+        // The vertically mirrored point (680, 100) only matches when the region
+        // is read in the wrong (unconverted) space.
+        XCTAssertNil(
+            root.hitTest(CGPoint(x: 680, y: 100)),
+            "The vertically mirrored point must pass through, not hit Miku."
+        )
     }
 
     func testDockRevealPromotesOnlyIdleMikuUntilTheAppLosesFocus() {
@@ -163,11 +201,11 @@ final class AppShellPolicyTests: XCTestCase {
         ))
 
         coordinator.panel.sendEvent(down)
-        XCTAssertFalse(coordinator.panel.isTerminalPresented)
+        XCTAssertNil(coordinator.workspaceWindow)
         coordinator.panel.sendEvent(up)
 
-        XCTAssertTrue(coordinator.panel.isTerminalPresented)
-        XCTAssertEqual(coordinator.panel.level, .normal)
+        let workspace = try XCTUnwrap(coordinator.workspaceWindow)
+        XCTAssertEqual(workspace.level, .normal)
         coordinator.completeOpening()
         XCTAssertTrue(session.isRunning)
     }
@@ -195,7 +233,7 @@ final class AppShellPolicyTests: XCTestCase {
 
         coordinator.panel.sendEvent(event)
 
-        XCTAssertFalse(coordinator.panel.isTerminalPresented)
+        XCTAssertNil(coordinator.workspaceWindow)
         XCTAssertTrue(coordinator.panel.styleMask.contains(.nonactivatingPanel))
     }
 
@@ -209,19 +247,17 @@ final class AppShellPolicyTests: XCTestCase {
             ordersFront: false
         )
 
-        XCTAssertNil(coordinator.panel.onNewTab)
-        XCTAssertNil(coordinator.panel.onSplitRight)
-        XCTAssertNil(coordinator.panel.onSplitBottom)
+        coordinator.requestOpen()
+
+        XCTAssertNil(coordinator.workspaceWindow?.onNewTab)
+        XCTAssertNil(coordinator.workspaceWindow?.onSplitRight)
+        XCTAssertNil(coordinator.workspaceWindow?.onSplitBottom)
     }
 
-    func testAgentPanelDoesNotConsumeWorkspaceShortcutsWithoutHandlers() throws {
-        let panel = MikuPanel(
-            contentRect: CGRect(x: 0, y: 0, width: 640, height: 480),
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
+    func testWorkspaceWindowDoesNotConsumeWorkspaceShortcutsWithoutHandlers() throws {
+        let window = WorkspaceWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 960, height: 640)
         )
-        panel.isTerminalPresented = true
         let commandT = try XCTUnwrap(NSEvent.keyEvent(
             with: .keyDown,
             location: .zero,
@@ -235,18 +271,15 @@ final class AppShellPolicyTests: XCTestCase {
             keyCode: 17
         ))
 
-        XCTAssertFalse(panel.performKeyEquivalent(with: commandT))
+        XCTAssertFalse(window.performKeyEquivalent(with: commandT))
     }
 
-    func testCommandWRoutesToCloseWithoutClosingPanel() throws {
-        let panel = MikuPanel(
-            contentRect: CGRect(x: 0, y: 0, width: 640, height: 480),
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
+    func testCommandWRoutesToCloseWithoutClosingWorkspaceWindow() throws {
+        let window = WorkspaceWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 960, height: 640)
         )
         var closeRequests = 0
-        panel.onCloseRequest = { closeRequests += 1 }
+        window.onCloseRequest = { closeRequests += 1 }
         let event = try XCTUnwrap(NSEvent.keyEvent(
             with: .keyDown,
             location: .zero,
@@ -260,9 +293,49 @@ final class AppShellPolicyTests: XCTestCase {
             keyCode: 13
         ))
 
-        XCTAssertTrue(panel.performKeyEquivalent(with: event))
+        XCTAssertTrue(window.performKeyEquivalent(with: event))
         XCTAssertEqual(closeRequests, 1)
-        XCTAssertFalse(panel.isReleasedWhenClosed)
+        XCTAssertFalse(window.isReleasedWhenClosed)
+    }
+
+    func testWorkspaceWindowIsAStandardTransparentWindow() throws {
+        let session = TerminalSessionModel(
+            persistence: TerminalSessionPersistence(url: nil),
+            shell: "/bin/sh"
+        )
+        let coordinator = MikuPanelCoordinator(
+            screenFrame: CGRect(x: 0, y: 0, width: 1_280, height: 800),
+            terminalSession: session,
+            ordersFront: false
+        )
+
+        coordinator.requestOpen()
+        coordinator.completeOpening()
+        XCTAssertTrue(session.isRunning)
+        let window = try XCTUnwrap(coordinator.workspaceWindow)
+
+        XCTAssertTrue(window.styleMask.contains(.titled))
+        XCTAssertTrue(window.styleMask.contains(.closable))
+        XCTAssertTrue(window.styleMask.contains(.miniaturizable))
+        XCTAssertTrue(window.styleMask.contains(.resizable))
+        XCTAssertTrue(window.styleMask.contains(.fullSizeContentView))
+        XCTAssertTrue(window.collectionBehavior.contains(.fullScreenPrimary))
+        XCTAssertFalse(window.isOpaque)
+        XCTAssertEqual(window.backgroundColor, .clear)
+        XCTAssertEqual(window.titleVisibility, .hidden)
+        XCTAssertTrue(window.titlebarAppearsTransparent)
+        // The tall-titlebar accessory grows the hidden titlebar so the traffic
+        // lights sit lower, toward the bubble header's vertical center. AppKit
+        // owns the accessory's final frame, so only its presence is asserted.
+        XCTAssertEqual(window.titlebarAccessoryViewControllers.count, 1)
+        XCTAssertNotNil(window.standardWindowButton(.closeButton))
+        XCTAssertNotNil(window.standardWindowButton(.zoomButton))
+
+        // The red close button must return to idle, never terminate the app.
+        XCTAssertFalse(coordinator.windowShouldClose(window))
+        coordinator.completeClosing()
+        XCTAssertFalse(window.isVisible)
+        XCTAssertFalse(session.isRunning)
     }
 
     func testTerminalHostTakesDirectFirstResponderFocus() {

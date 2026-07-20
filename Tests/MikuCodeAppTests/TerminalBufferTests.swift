@@ -389,6 +389,40 @@ final class TerminalBufferTests: XCTestCase {
         XCTAssertFalse(buffer.isBracketedPasteEnabled)
     }
 
+    func testDroppedChunkFlagsDiscontinuityOnNextRetainedChunk() {
+        let queue = PendingTerminalOutputQueue(maximumByteCount: 8)
+
+        XCTAssertTrue(queue.append(Data("1234".utf8)))
+        // Oversized chunk is dropped; the retained stream now has a gap.
+        XCTAssertFalse(queue.append(Data("oversized!!".utf8)))
+        // The next chunk we actually keep must carry the discontinuity so the parser
+        // resets across the gap instead of decoding "56" as a continuation of "1234".
+        XCTAssertFalse(queue.append(Data("56".utf8)))
+
+        let batch = queue.takeAll()
+        XCTAssertTrue(batch.hasDiscontinuity)
+        XCTAssertEqual(
+            batch.chunks.reduce(into: Data()) { $0.append($1) },
+            Data("123456".utf8)
+        )
+    }
+
+    func testDropWithoutSubsequentRetainedChunkDoesNotFlagDiscontinuity() {
+        let queue = PendingTerminalOutputQueue(maximumByteCount: 8)
+
+        XCTAssertTrue(queue.append(Data("1234".utf8)))
+        XCTAssertFalse(queue.append(Data("oversized!!".utf8)))
+
+        // A drop at the tail leaves the retained bytes self-consistent, so the first
+        // drain stays continuous; the pending gap surfaces on the next kept chunk.
+        let first = queue.takeAll()
+        XCTAssertFalse(first.hasDiscontinuity)
+
+        XCTAssertTrue(queue.append(Data("56".utf8)))
+        let second = queue.takeAll()
+        XCTAssertTrue(second.hasDiscontinuity)
+    }
+
     func testProtocolModeFailsClosedOnOversizedCSI() {
         var state = TerminalProtocolState()
         state.consume(Data("\u{1B}[?2004h".utf8))

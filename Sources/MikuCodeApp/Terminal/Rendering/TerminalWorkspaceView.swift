@@ -239,8 +239,6 @@ struct TerminalPaneView: View {
                 Rectangle().fill(Color.black.opacity(0.08))
             }
         }
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onFocus)
     }
 }
 
