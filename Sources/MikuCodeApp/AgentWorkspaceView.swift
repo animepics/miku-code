@@ -67,6 +67,12 @@ private struct SessionContentView: View {
     let onNewThread: () -> Void
     let onChangeFolder: () -> Void
     @FocusState private var isPromptFocused: Bool
+    private static let conversationBottomAnchor = "conversation-bottom"
+    // User-dragged terminal height; nil falls back to the workspace-derived
+    // default. The base height is pinned at drag start so the live resize
+    // tracks the cursor instead of compounding per-frame deltas.
+    @State private var terminalHeightOverride: CGFloat?
+    @State private var terminalDragBaseHeight: CGFloat?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -74,7 +80,12 @@ private struct SessionContentView: View {
             conversation
             composer
             if workspace.isTerminalPresented {
-                embeddedTerminal(height: AgentWorkspaceLayout.terminalHeight(for: workspaceHeight))
+                embeddedTerminal(
+                    height: AgentWorkspaceLayout.clampedTerminalHeight(
+                        terminalHeightOverride ?? AgentWorkspaceLayout.terminalHeight(for: workspaceHeight),
+                        workspaceHeight: workspaceHeight
+                    )
+                )
             }
         }
         .onAppear { isPromptFocused = true }
@@ -113,9 +124,53 @@ private struct SessionContentView: View {
     }
 
     private var conversation: some View {
-        ScrollView {
+        ScrollViewReader { proxy in
+            ScrollView {
+                conversationContent
+            }
+            .frame(maxHeight: .infinity)
+            .onChange(of: scrollSignal) { _, _ in
+                scrollToBottom(proxy: proxy)
+            }
+            .onChange(of: workspace.runLifecycle) { _, _ in
+                scrollToBottom(proxy: proxy)
+            }
+            .onAppear {
+                scrollToBottom(proxy: proxy, animated: false)
+            }
+        }
+    }
+
+    /// Combines transcript length with the last item's content length so
+    /// streaming text growth (which mutates the last element in place rather
+    /// than appending) still triggers a scroll.
+    private var scrollSignal: Int {
+        workspace.transcript.count &* 131_071 &+ lastItemContentLength
+    }
+
+    private var lastItemContentLength: Int {
+        switch workspace.transcript.last {
+        case let .prompt(prompt): prompt.text.count
+        case let .assistant(message): message.text.count
+        case let .tool(event): event.detail?.count ?? 0
+        case let .notice(notice): notice.text.count
+        case .none: 0
+        }
+    }
+
+    private func scrollToBottom(proxy: ScrollViewProxy, animated: Bool = true) {
+        guard animated else {
+            proxy.scrollTo(Self.conversationBottomAnchor, anchor: .bottom)
+            return
+        }
+        withAnimation(.easeOut(duration: 0.2)) {
+            proxy.scrollTo(Self.conversationBottomAnchor, anchor: .bottom)
+        }
+    }
+
+    private var conversationContent: some View {
             VStack(alignment: .leading, spacing: 14) {
-                if workspace.submittedPrompts.isEmpty, workspace.pendingPrompt == nil {
+                if workspace.transcript.isEmpty {
                     VStack(spacing: 18) {
                         WorkspaceWelcome()
                         Button(action: onNewThread) {
@@ -139,24 +194,27 @@ private struct SessionContentView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.top, 96)
                 } else {
-                    ForEach(Array(workspace.submittedPrompts.enumerated()), id: \.element.id) { index, prompt in
-                        let isCurrentRun = index == workspace.submittedPrompts.count - 1
-                            && workspace.runLifecycle == .running
-                        AgentPromptCard(prompt: prompt, status: isCurrentRun ? "running" : "sent")
-                    }
-                    if let prompt = workspace.pendingPrompt {
-                        AgentPromptCard(prompt: prompt, status: "sending")
-                    }
-                    if !workspace.submittedPrompts.isEmpty {
-                        HStack(spacing: 7) {
-                            Circle()
-                                .fill(AgentWorkspacePalette.cyan)
-                                .frame(width: 6, height: 6)
-                            Text("Running in the integrated terminal")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(AgentWorkspacePalette.muted)
+                    let runningPromptID = workspace.runLifecycle == .running
+                        ? workspace.submittedPrompts.last?.id
+                        : nil
+                    ForEach(workspace.transcript) { item in
+                        switch item {
+                        case let .prompt(prompt):
+                            AgentPromptCard(
+                                prompt: prompt,
+                                status: prompt.id == runningPromptID ? "running" : "sent"
+                            )
+                        case let .assistant(message):
+                            AssistantMessageCard(message: message)
+                        case let .tool(event):
+                            ToolEventRow(event: event)
+                        case let .notice(notice):
+                            RunNoticeRow(notice: notice)
                         }
-                        .padding(.top, 2)
+                    }
+                    if workspace.runLifecycle == .running {
+                        AgentActivityIndicator(label: runActivityLabel)
+                            .padding(.top, 2)
                     }
                 }
                 if let error = workspace.submissionError {
@@ -164,14 +222,37 @@ private struct SessionContentView: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(AgentWorkspacePalette.error)
                 }
+                // Zero-height anchor the auto-scroll targets; keeps the scroll
+                // target stable regardless of which transcript row last mutated.
+                Color.clear
+                    .frame(height: 1)
+                    .id(Self.conversationBottomAnchor)
             }
             .frame(maxWidth: AgentWorkspaceLayout.contentColumnWidth, alignment: .leading)
             .padding(.horizontal, 28)
             .padding(.bottom, 26)
             // Center the conversation column so it lines up with the composer.
             .frame(maxWidth: .infinity, alignment: .top)
+    }
+
+    /// "Thinking" until the current run produces its first visible output
+    /// (assistant text or a tool call), then "working" while it continues.
+    private var runActivityLabel: String {
+        let provider = workspace.submittedPrompts.last?.provider.title ?? "The agent"
+        guard let promptIndex = workspace.transcript.lastIndex(where: { item in
+            if case .prompt = item { return true }
+            return false
+        }) else {
+            return "\(provider) is thinking…"
         }
-        .frame(maxHeight: .infinity)
+        let hasVisibleOutput = workspace.transcript[workspace.transcript.index(after: promptIndex)...]
+            .contains { item in
+                switch item {
+                case .assistant, .tool: true
+                case .prompt, .notice: false
+                }
+            }
+        return hasVisibleOutput ? "\(provider) is working…" : "\(provider) is thinking…"
     }
 
     /// Codex-Desktop-style composer: one elevated bright input card holding the
@@ -189,7 +270,6 @@ private struct SessionContentView: View {
         .padding(.trailing, 18 + AgentWorkspaceLayout.bubbleTailInset)
         .padding(.top, 6)
         .padding(.bottom, 16)
-        .disabled(!workspace.isComposerInteractionEnabled)
         .animation(.easeOut(duration: 0.15), value: isPromptFocused)
         .task(id: entry.workingDirectory) {
             gitBranch = Self.gitBranch(at: entry.workingDirectory)
@@ -314,7 +394,11 @@ private struct SessionContentView: View {
                     }
                 }
                 Spacer(minLength: 8)
-                WorkspaceSendButton(enabled: canSubmit, action: submit)
+                WorkspaceComposerButton(
+                    action: composerAction(for: workspace.runLifecycle, canSubmit: canSubmit),
+                    onSend: submit,
+                    onStop: workspace.cancelRun
+                )
             }
             .padding(.horizontal, 10)
             .padding(.top, 8)
@@ -372,10 +456,14 @@ private struct SessionContentView: View {
     }
 
     private func embeddedTerminal(height: CGFloat) -> some View {
+        // VS-Code-style bottom panel: the divider is also the resize handle.
+        // Drag it vertically to resize; dragging below the close threshold
+        // dismisses the panel, and press-and-hold still closes it in place.
         VStack(spacing: 0) {
-            // Clear separator so the terminal reads as its own panel, like an
-            // IDE's bottom terminal divider.
             HStack(spacing: 8) {
+                Text("❯")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(AgentWorkspacePalette.cyan)
                 Text("TERMINAL")
                     .font(.system(size: 9, weight: .semibold, design: .monospaced))
                     .tracking(1.2)
@@ -383,11 +471,28 @@ private struct SessionContentView: View {
                 Rectangle()
                     .fill(Color.white.opacity(0.10))
                     .frame(height: 1)
+                Text("DRAG TO RESIZE · HOLD TO CLOSE")
+                    .font(.system(size: 8, weight: .semibold, design: .monospaced))
+                    .tracking(1.0)
+                    .foregroundStyle(AgentWorkspacePalette.subtle.opacity(0.7))
             }
             .padding(.leading, 14)
             .padding(.trailing, 14 + AgentWorkspaceLayout.bubbleTailInset)
             .frame(height: 24)
             .background(AgentWorkspacePalette.headerGradient)
+            .contentShape(Rectangle())
+            .onHover { isHovering in
+                if isHovering {
+                    NSCursor.resizeUpDown.set()
+                } else {
+                    NSCursor.arrow.set()
+                }
+            }
+            .gesture(terminalResizeGesture(currentHeight: height))
+            .onLongPressGesture(minimumDuration: 0.5) {
+                closeTerminal()
+            }
+            .help("Drag to resize; drag below the panel or press and hold to close")
             TerminalPanel(
                 session: terminalSession,
                 focusRequestID: terminalFocusRequestID,
@@ -406,24 +511,54 @@ private struct SessionContentView: View {
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
+    private func terminalResizeGesture(currentHeight: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 2)
+            .onChanged { value in
+                let base = terminalDragBaseHeight ?? currentHeight
+                terminalDragBaseHeight = base
+                terminalHeightOverride = AgentWorkspaceLayout.resizedTerminalHeight(
+                    base: base,
+                    dragTranslation: value.translation.height,
+                    workspaceHeight: workspaceHeight
+                )
+            }
+            .onEnded { value in
+                let base = terminalDragBaseHeight ?? currentHeight
+                terminalDragBaseHeight = nil
+                if AgentWorkspaceLayout.terminalDragShouldClose(
+                    base: base,
+                    dragTranslation: value.translation.height
+                ) {
+                    closeTerminal()
+                }
+            }
+    }
+
+    private func closeTerminal() {
+        withAnimation(.easeOut(duration: 0.18)) {
+            workspace.isTerminalPresented = false
+        }
+        terminalHeightOverride = nil
+        terminalDragBaseHeight = nil
+        isPromptFocused = true
+    }
+
     private var canSubmit: Bool {
-        terminalSession.isRunning
-            && workspace.provider.supportsApproval
+        workspace.provider.supportsApproval
             && workspace.isRunGateOpen
             && !workspace.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func submit() {
         guard canSubmit else { return }
-        workspace.submit(to: terminalSession)
-        // Hand first responder to the terminal so the running agent owns keyboard
-        // input; @FocusState must release or it can reclaim the NSTextView.
-        isPromptFocused = false
-        onTerminalFocus()
+        // The run streams into the main transcript; the composer keeps focus and
+        // the auxiliary terminal stays exactly as the user left it.
+        workspace.submit(workingDirectory: entry.workingDirectory)
+        isPromptFocused = true
     }
 }
 
-private enum AgentWorkspaceLayout {
+enum AgentWorkspaceLayout {
     static let headerHeight: CGFloat = 52
     // Sessions sidebar column on the bubble's leading edge; the native traffic
     // lights overlay its top, so its content starts below them.
@@ -435,9 +570,37 @@ private enum AgentWorkspaceLayout {
     // (SpeechBubbleShape insets the bubble body by up to 40pt); content must not
     // lay out into that clipped zone.
     static let bubbleTailInset: CGFloat = 40
+    // Bounds for the drag-resizable bottom terminal. Dragging the divider so
+    // the panel would shrink under the close threshold dismisses it instead of
+    // pinning it at the minimum.
+    static let terminalMinHeight: CGFloat = 90
+    static let terminalCloseThreshold: CGFloat = 56
 
     static func terminalHeight(for workspaceHeight: CGFloat) -> CGFloat {
         min(280, max(116, workspaceHeight * 0.34))
+    }
+
+    static func maximumTerminalHeight(for workspaceHeight: CGFloat) -> CGFloat {
+        max(terminalMinHeight, workspaceHeight * 0.6)
+    }
+
+    static func clampedTerminalHeight(_ height: CGFloat, workspaceHeight: CGFloat) -> CGFloat {
+        min(maximumTerminalHeight(for: workspaceHeight), max(terminalMinHeight, height))
+    }
+
+    /// The divider sits above the panel, so dragging down (positive translation)
+    /// shrinks it. The live height clamps to the panel bounds; closing is
+    /// decided separately from the unclamped value at drag end.
+    static func resizedTerminalHeight(
+        base: CGFloat,
+        dragTranslation: CGFloat,
+        workspaceHeight: CGFloat
+    ) -> CGFloat {
+        clampedTerminalHeight(base - dragTranslation, workspaceHeight: workspaceHeight)
+    }
+
+    static func terminalDragShouldClose(base: CGFloat, dragTranslation: CGFloat) -> Bool {
+        base - dragTranslation < terminalCloseThreshold
     }
 }
 
@@ -848,6 +1011,129 @@ private struct AgentPromptCard: View {
     }
 }
 
+/// Live "thinking/working" pulse shown while a run streams: three dots breathe
+/// in sequence next to the status label. Falls back to a static indicator when
+/// Reduce Motion is on.
+private struct AgentActivityIndicator: View {
+    let label: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isPulsing = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 3) {
+                ForEach(0 ..< 3, id: \.self) { index in
+                    Circle()
+                        .fill(AgentWorkspacePalette.cyan)
+                        .frame(width: 4, height: 4)
+                        .opacity(reduceMotion ? 0.85 : (isPulsing ? 1.0 : 0.25))
+                        .animation(
+                            reduceMotion
+                                ? nil
+                                : .easeInOut(duration: 0.45)
+                                    .repeatForever(autoreverses: true)
+                                    .delay(Double(index) * 0.15),
+                            value: isPulsing
+                        )
+                }
+            }
+            Text(label)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(AgentWorkspacePalette.muted)
+        }
+        .onAppear {
+            guard !reduceMotion else { return }
+            isPulsing = true
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+    }
+}
+
+/// A streamed agent reply rendered as conversation text in the main view.
+private struct AssistantMessageCard: View {
+    let message: AgentAssistantMessage
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 7) {
+                ProviderMark(provider: message.provider, size: 12)
+                Text(message.provider.title.uppercased())
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .foregroundStyle(message.provider.tint)
+            }
+            assistantText
+                .font(.system(size: 14, weight: .regular))
+                .foregroundStyle(AgentWorkspacePalette.muted)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(15)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.035))
+        .overlay(alignment: .leading) {
+            Rectangle().fill(AgentWorkspacePalette.hairline).frame(width: 2)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: AgentWorkspacePalette.cardRadius))
+        .accessibilityLabel("\(message.provider.title) reply")
+    }
+
+    /// Raw agent output must not be treated as a localization key: that
+    /// mangles multi-paragraph markdown and misinterprets literal `%`/`{`
+    /// characters. Render inline markdown and fall back to verbatim text.
+    private var assistantText: Text {
+        if let attributed = try? AttributedString(
+            markdown: message.text,
+            options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        ) {
+            return Text(attributed)
+        }
+        return Text(verbatim: message.text)
+    }
+}
+
+/// A compact one-line row for a tool call; file-modifying tools read as code
+/// changes (pencil icon, cyan tint).
+private struct ToolEventRow: View {
+    let event: AgentToolEvent
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: event.isCodeChange ? "pencil.line" : "wrench.and.screwdriver.fill")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(event.isCodeChange ? AgentWorkspacePalette.cyan : AgentWorkspacePalette.subtle)
+            Text(event.name)
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundStyle(event.isCodeChange ? AgentWorkspacePalette.cyan : AgentWorkspacePalette.muted)
+            if let detail = event.detail {
+                Text(detail)
+                    .font(.system(size: 11, weight: .regular, design: .monospaced))
+                    .foregroundStyle(AgentWorkspacePalette.subtle)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(Color.white.opacity(0.03))
+        .clipShape(RoundedRectangle(cornerRadius: AgentWorkspacePalette.controlRadius))
+        .accessibilityLabel(
+            event.isCodeChange ? "Code change: \(event.name)" : "Tool call: \(event.name)"
+        )
+    }
+}
+
+private struct RunNoticeRow: View {
+    let notice: AgentRunNotice
+
+    var body: some View {
+        Label(notice.text, systemImage: notice.isError ? "exclamationmark.circle" : "info.circle")
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(notice.isError ? AgentWorkspacePalette.error : AgentWorkspacePalette.muted)
+    }
+}
+
 private struct AgentTag: View {
     let title: String
     let tint: Color
@@ -893,24 +1179,51 @@ private struct AgentChoicePill<Icon: View>: View {
     }
 }
 
+/// The composer's primary button: send (idle) or stop (running). Pure so the
+/// send-vs-stop decision is unit-testable without instantiating SwiftUI.
+enum ComposerAction: Equatable {
+    case send(enabled: Bool)
+    case stop
+}
+
+/// While a run is in flight `canSubmit` is already false (the run gate is
+/// closed), so the button must switch to stop independently of it; stop stays
+/// enabled for the whole run so the user can always cancel.
+func composerAction(for runLifecycle: AgentWorkspaceModel.RunLifecycle, canSubmit: Bool) -> ComposerAction {
+    runLifecycle == .running ? .stop : .send(enabled: canSubmit)
+}
+
 /// Codex-Desktop-style primary action: a circular teal arrow-up living inside
 /// the composer card, with hover/pressed feedback and a dimmed-but-visible
-/// disabled state.
-private struct WorkspaceSendButton: View {
-    let enabled: Bool
-    let action: () -> Void
+/// disabled state. Switches to a stop button while the agent run is active.
+private struct WorkspaceComposerButton: View {
+    let action: ComposerAction
+    let onSend: () -> Void
+    let onStop: () -> Void
     @State private var isHovered = false
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: "arrow.up")
-                .font(.system(size: 14, weight: .bold))
-                .frame(width: 34, height: 34)
+        switch action {
+        case let .send(enabled):
+            Button(action: onSend) {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 14, weight: .bold))
+                    .frame(width: 34, height: 34)
+            }
+            .buttonStyle(WorkspaceSendButtonStyle(enabled: enabled, isHovered: isHovered))
+            .disabled(!enabled)
+            .onHover { isHovered = enabled && $0 }
+            .accessibilityLabel("Start coding session")
+        case .stop:
+            Button(action: onStop) {
+                Image(systemName: "stop.fill")
+                    .font(.system(size: 14, weight: .bold))
+                    .frame(width: 34, height: 34)
+            }
+            .buttonStyle(WorkspaceSendButtonStyle(enabled: true, isHovered: isHovered))
+            .onHover { isHovered = $0 }
+            .accessibilityLabel("Stop the agent run")
         }
-        .buttonStyle(WorkspaceSendButtonStyle(enabled: enabled, isHovered: isHovered))
-        .disabled(!enabled)
-        .onHover { isHovered = enabled && $0 }
-        .accessibilityLabel("Start coding session")
     }
 }
 
