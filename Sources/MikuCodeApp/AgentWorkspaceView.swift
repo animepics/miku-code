@@ -568,10 +568,11 @@ private struct SessionSidebar: View {
                         SessionRow(
                             agent: entry.agent,
                             entry: entry,
-                            isSelected: entry.id == store.selectedID
-                        ) {
-                            store.select(entry.id)
-                        }
+                            isSelected: entry.id == store.selectedID,
+                            select: { store.select(entry.id) },
+                            rename: { store.renameSession(entry.id, to: $0) },
+                            delete: { store.deleteSession(entry.id) }
+                        )
                     }
                 }
                 .padding(.horizontal, 8)
@@ -593,18 +594,37 @@ private struct SessionSidebar: View {
 
 private struct SessionRow: View {
     @ObservedObject var agent: AgentWorkspaceModel
-    let entry: WorkspaceSessionEntry
+    @ObservedObject var entry: WorkspaceSessionEntry
     let isSelected: Bool
     let select: () -> Void
+    let rename: (String) -> Void
+    let delete: () -> Void
     @State private var isHovered = false
+    @State private var isRenaming = false
+    @State private var draftTitle = ""
+    @State private var isConfirmingDelete = false
+    @FocusState private var isRenameFieldFocused: Bool
 
     var body: some View {
         Button(action: select) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(entry.title)
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? .white : AgentWorkspacePalette.muted)
-                    .lineLimit(1)
+                if isRenaming {
+                    TextField("Thread name", text: $draftTitle)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .focused($isRenameFieldFocused)
+                        .onSubmit(commitRename)
+                        .onExitCommand { isRenaming = false }
+                        .onChange(of: isRenameFieldFocused) { _, focused in
+                            if !focused, isRenaming { commitRename() }
+                        }
+                } else {
+                    Text(entry.title)
+                        .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? .white : AgentWorkspacePalette.muted)
+                        .lineLimit(1)
+                }
                 HStack(spacing: 5) {
                     Text(entry.createdAt.formatted(date: .omitted, time: .shortened))
                     if let folder = entry.abbreviatedWorkingDirectory {
@@ -629,7 +649,33 @@ private struct SessionRow: View {
         .clipShape(RoundedRectangle(cornerRadius: AgentWorkspacePalette.controlRadius))
         .onHover { isHovered = $0 }
         .animation(.easeOut(duration: 0.12), value: isHovered)
+        .contextMenu {
+            Button("Rename…") { beginRename() }
+            Divider()
+            Button("Delete", role: .destructive) { isConfirmingDelete = true }
+        }
+        .confirmationDialog(
+            "Delete “\(entry.title)”?",
+            isPresented: $isConfirmingDelete,
+            titleVisibility: .visible
+        ) {
+            Button("Delete Thread", role: .destructive, action: delete)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The thread's transcript and terminal history will be removed.")
+        }
         .accessibilityLabel("Session \(entry.title)")
+    }
+
+    private func beginRename() {
+        draftTitle = entry.title
+        isRenaming = true
+        isRenameFieldFocused = true
+    }
+
+    private func commitRename() {
+        isRenaming = false
+        rename(draftTitle)
     }
 }
 

@@ -7,6 +7,8 @@ struct PersistedWorkspaceSession: Codable, Equatable {
     let id: UUID
     let createdAt: Date
     let workingDirectory: String?
+    /// Optional user-chosen name; decodes as nil from pre-rename index files.
+    let customTitle: String?
     let provider: String
     let approval: String
     let prompts: [PersistedWorkspacePrompt]
@@ -95,6 +97,15 @@ struct WorkspaceSessionsRepository: Sendable {
         TerminalSessionPersistence(
             url: directoryURL?.appendingPathComponent("\(id.uuidString).terminal.json")
         )
+    }
+
+    /// Removes a deleted thread's snapshot so it cannot be resurrected and the
+    /// sessions directory does not accumulate orphans.
+    func deleteTerminalSnapshot(for id: UUID) {
+        guard let url = directoryURL?.appendingPathComponent("\(id.uuidString).terminal.json") else {
+            return
+        }
+        try? FileManager.default.removeItem(at: url)
     }
 
     private static let encoder: JSONEncoder = {

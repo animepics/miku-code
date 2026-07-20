@@ -133,6 +133,64 @@ final class WorkspaceSessionStoreTests: XCTestCase {
         )
     }
 
+    func testRenameSessionOverridesDerivedTitleAndPersists() throws {
+        let directory = try makeTemporaryRepositoryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let repository = WorkspaceSessionsRepository(directoryURL: directory)
+
+        let store = makeStore(repository: repository)
+        let entry = store.createSession()
+        entry.agent.restoreTranscript(
+            prompts: [AgentPrompt(provider: .codex, approval: .accept, text: "fix the build")],
+            provider: .codex,
+            approval: .accept
+        )
+        store.renameSession(entry.id, to: "  Release prep  ")
+        XCTAssertEqual(entry.title, "Release prep")
+
+        // Blank rename reverts to the prompt-derived title.
+        store.renameSession(entry.id, to: "   ")
+        XCTAssertEqual(entry.title, "fix the build")
+
+        store.renameSession(entry.id, to: "Ship it")
+        let restored = makeStore(repository: repository)
+        XCTAssertEqual(restored.sessions.first?.title, "Ship it")
+    }
+
+    func testDeleteSessionRemovesThreadSnapshotAndReselectsNeighbor() throws {
+        let directory = try makeTemporaryRepositoryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let repository = WorkspaceSessionsRepository(directoryURL: directory)
+
+        let store = makeStore(repository: repository)
+        let first = store.createSession()
+        let second = store.createSession()
+        let third = store.createSession()
+        store.select(second.id)
+
+        let snapshotURL = directory.appendingPathComponent("\(second.id.uuidString).terminal.json")
+        second.terminal.start()
+        second.terminal.stop()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: snapshotURL.path))
+
+        store.deleteSession(second.id)
+
+        XCTAssertEqual(store.sessions.map(\.id), [first.id, third.id])
+        // Selection moves to the next thread in the list.
+        XCTAssertEqual(store.selectedID, third.id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: snapshotURL.path))
+
+        // Deleting the rest empties the store (new-thread pane state).
+        store.deleteSession(third.id)
+        store.deleteSession(first.id)
+        XCTAssertTrue(store.sessions.isEmpty)
+        XCTAssertNil(store.selectedID)
+
+        // The deletions persist across restarts.
+        let restored = makeStore(repository: repository)
+        XCTAssertTrue(restored.sessions.isEmpty)
+    }
+
     func testThreadsPersistAcrossStoreInstances() throws {
         let directory = try makeTemporaryRepositoryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

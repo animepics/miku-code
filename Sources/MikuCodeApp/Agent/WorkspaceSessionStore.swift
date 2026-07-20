@@ -8,6 +8,8 @@ final class WorkspaceSessionEntry: ObservableObject, Identifiable {
     let createdAt: Date
     /// Thread-specific working directory; nil uses the app default (~/Desktop).
     @Published private(set) var workingDirectory: URL?
+    /// User-chosen thread name; nil falls back to the first prompt's first line.
+    @Published private(set) var customTitle: String?
     let terminal: TerminalSessionModel
     let agent: AgentWorkspaceModel
 
@@ -15,21 +17,29 @@ final class WorkspaceSessionEntry: ObservableObject, Identifiable {
         workingDirectory = url
     }
 
+    func rename(_ name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        customTitle = trimmed.isEmpty ? nil : String(trimmed.prefix(64))
+    }
+
     init(
         id: UUID = UUID(),
         createdAt: Date = Date(),
         workingDirectory: URL? = nil,
+        customTitle: String? = nil,
         terminal: TerminalSessionModel,
         agent: AgentWorkspaceModel = AgentWorkspaceModel()
     ) {
         self.id = id
         self.createdAt = createdAt
         self.workingDirectory = workingDirectory
+        self.customTitle = customTitle
         self.terminal = terminal
         self.agent = agent
     }
 
     var title: String {
+        if let customTitle { return customTitle }
         guard let first = agent.submittedPrompts.first else { return "New thread" }
         let line = first.text.split(separator: "\n").first.map(String.init) ?? first.text
         return String(line.prefix(48))
@@ -134,6 +144,30 @@ final class WorkspaceSessionStore: ObservableObject {
         persist()
     }
 
+    func renameSession(_ id: UUID, to name: String) {
+        guard let entry = sessions.first(where: { $0.id == id }) else { return }
+        entry.rename(name)
+        persist()
+    }
+
+    /// Remove a thread: stop its shell, delete its persisted terminal snapshot,
+    /// and move the selection to a neighboring thread (or none).
+    func deleteSession(_ id: UUID) {
+        guard let index = sessions.firstIndex(where: { $0.id == id }) else { return }
+        let entry = sessions[index]
+        entry.terminal.stop()
+        repository.deleteTerminalSnapshot(for: id)
+        sessions.remove(at: index)
+        if selectedID == id {
+            let neighbor = index < sessions.count ? sessions[index] : sessions.last
+            selectedID = neighbor?.id
+            if isStarted, let neighbor {
+                neighbor.terminal.start()
+            }
+        }
+        persist()
+    }
+
     func persist() {
         let index = PersistedWorkspaceSessionIndex(
             selectedID: selectedID,
@@ -143,6 +177,7 @@ final class WorkspaceSessionStore: ObservableObject {
                     id: entry.id,
                     createdAt: entry.createdAt,
                     workingDirectory: entry.workingDirectory?.path,
+                    customTitle: entry.customTitle,
                     provider: entry.agent.provider.rawValue,
                     approval: entry.agent.approval.rawValue,
                     prompts: entry.agent.submittedPrompts.map {
@@ -181,6 +216,7 @@ final class WorkspaceSessionStore: ObservableObject {
                 id: persisted.id,
                 createdAt: persisted.createdAt,
                 workingDirectory: workingDirectory,
+                customTitle: persisted.customTitle,
                 terminal: terminal
             )
             entry.agent.restoreTranscript(
