@@ -7,8 +7,6 @@ struct AgentWorkspaceView: View {
     let terminalFocusRequestID: Int
     let onTerminalFocus: () -> Void
     let rendererPolicy: TerminalRendererPolicy
-    @State private var isRimBreathing = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { proxy in
@@ -22,7 +20,9 @@ struct AgentWorkspaceView: View {
                         workspaceHeight: proxy.size.height,
                         terminalFocusRequestID: terminalFocusRequestID,
                         onTerminalFocus: onTerminalFocus,
-                        rendererPolicy: rendererPolicy
+                        rendererPolicy: rendererPolicy,
+                        onNewThread: createThread,
+                        onChangeFolder: { changeFolder(for: selected) }
                     )
                     .id(selected.id)
                 } else {
@@ -32,14 +32,7 @@ struct AgentWorkspaceView: View {
             .background(AgentWorkspacePalette.surfaceGradient)
             .clipShape(SpeechBubbleShape())
             .overlay { SpeechBubbleShape().stroke(AgentWorkspacePalette.rimGradient, lineWidth: 1) }
-            .overlay(alignment: .top) { animatedRim }
-            .shadow(color: .black.opacity(0.30), radius: 20, x: 0, y: 10)
-        }
-        .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true)) {
-                isRimBreathing = true
-            }
+            .shadow(color: .black.opacity(0.25), radius: 10, x: 0, y: 4)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("MikuCode coding agent workspace")
@@ -54,37 +47,25 @@ struct AgentWorkspaceView: View {
         }
     }
 
-    /// A soft glow hugging the bubble's top edge rather than a hard animated
-    /// hairline. The bubble stroke itself now carries the top-brighter /
-    /// bottom-darker gradient (see `AgentWorkspacePalette.rimGradient`); this
-    /// overlay only adds a diffuse breathing highlight above the header.
-    private var animatedRim: some View {
-        LinearGradient(
-            colors: [
-                .clear,
-                AgentWorkspacePalette.cyan.opacity(isRimBreathing ? 0.50 : 0.20),
-                .clear
-            ],
-            startPoint: .leading,
-            endPoint: .trailing
-        )
-        .frame(height: 20)
-        .blur(radius: 9)
-        .padding(.trailing, 42)
-        .allowsHitTesting(false)
+    private func changeFolder(for entry: WorkspaceSessionEntry) {
+        guard let picked = WorkspaceFolderPicker.choose() else { return }
+        sessionStore.changeWorkingDirectory(picked, for: entry.id)
     }
+
 }
 
 /// The conversation + composer + embedded terminal for one selected thread.
 @MainActor
 private struct SessionContentView: View {
-    let entry: WorkspaceSessionEntry
+    @ObservedObject var entry: WorkspaceSessionEntry
     @ObservedObject var terminalSession: TerminalSessionModel
     @ObservedObject var workspace: AgentWorkspaceModel
     let workspaceHeight: CGFloat
     let terminalFocusRequestID: Int
     let onTerminalFocus: () -> Void
     let rendererPolicy: TerminalRendererPolicy
+    let onNewThread: () -> Void
+    let onChangeFolder: () -> Void
     @FocusState private var isPromptFocused: Bool
 
     var body: some View {
@@ -102,13 +83,6 @@ private struct SessionContentView: View {
     private var header: some View {
         HStack(spacing: 12) {
             MikuCodeLogo(compact: true)
-            if let folder = entry.abbreviatedWorkingDirectory {
-                Text(folder)
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(AgentWorkspacePalette.subtle)
-                    .lineLimit(1)
-                    .truncationMode(.head)
-            }
             Spacer(minLength: 12)
             WorkspaceStatus(isRunning: terminalSession.isRunning)
             HeaderIconButton(
@@ -134,7 +108,7 @@ private struct SessionContentView: View {
         .frame(height: AgentWorkspaceLayout.headerHeight)
         .background(AgentWorkspacePalette.headerGradient)
         .overlay(alignment: .bottom) {
-            EdgeFade(edge: .bottom)
+            Rectangle().fill(AgentWorkspacePalette.hairline).frame(height: 1)
         }
     }
 
@@ -142,8 +116,28 @@ private struct SessionContentView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if workspace.submittedPrompts.isEmpty, workspace.pendingPrompt == nil {
-                    WorkspaceWelcome()
-                        .padding(.top, 96)
+                    VStack(spacing: 18) {
+                        WorkspaceWelcome()
+                        Button(action: onNewThread) {
+                            Label("New thread", systemImage: "plus")
+                                .font(.system(size: 12, weight: .semibold))
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 9)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(AgentWorkspacePalette.cyan)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(AgentWorkspacePalette.cyan.opacity(0.12))
+                        )
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(AgentWorkspacePalette.cyan.opacity(0.30), lineWidth: 1)
+                        }
+                        .accessibilityLabel("Start a new thread")
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 96)
                 } else {
                     ForEach(Array(workspace.submittedPrompts.enumerated()), id: \.element.id) { index, prompt in
                         let isCurrentRun = index == workspace.submittedPrompts.count - 1
@@ -184,6 +178,107 @@ private struct SessionContentView: View {
     /// multi-line prompt on top and, on a single row beneath it, the provider
     /// and approval selectors on the left with a circular send on the right.
     private var composer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            contextBar
+            composerCard
+        }
+        .frame(maxWidth: AgentWorkspaceLayout.contentColumnWidth)
+        // Center the card on the same axis as the conversation column.
+        .frame(maxWidth: .infinity)
+        .padding(.leading, 18)
+        .padding(.trailing, 18 + AgentWorkspaceLayout.bubbleTailInset)
+        .padding(.top, 6)
+        .padding(.bottom, 16)
+        .disabled(!workspace.isComposerInteractionEnabled)
+        .animation(.easeOut(duration: 0.15), value: isPromptFocused)
+        .task(id: entry.workingDirectory) {
+            gitBranch = Self.gitBranch(at: entry.workingDirectory)
+        }
+    }
+
+    /// Codex-Desktop-style context row above the input: the thread's folder
+    /// (click to change), the local environment badge, and the git branch.
+    private var contextBar: some View {
+        HStack(spacing: 10) {
+            Button(action: onChangeFolder) {
+                HStack(spacing: 5) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text(entry.abbreviatedWorkingDirectory ?? "Choose folder…")
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 7, weight: .bold))
+                        .foregroundStyle(AgentWorkspacePalette.subtle)
+                }
+                .foregroundStyle(AgentWorkspacePalette.muted)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.white.opacity(0.06))
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(Color.white.opacity(0.10), lineWidth: 1)
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(workspace.runLifecycle == .running)
+            .help("Change this thread's working folder")
+            .accessibilityLabel("Change working folder")
+
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(AgentWorkspacePalette.live)
+                    .frame(width: 5, height: 5)
+                Text("Local")
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .foregroundStyle(AgentWorkspacePalette.subtle)
+
+            if let gitBranch {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.triangle.branch")
+                        .font(.system(size: 9, weight: .semibold))
+                    Text(gitBranch)
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(AgentWorkspacePalette.subtle)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Reads the current git branch from `.git/HEAD` without spawning a process.
+    /// Handles worktree-style `.git` files (`gitdir: <path>`); detached HEADs
+    /// show the short commit hash.
+    static func gitBranch(at directory: URL?) -> String? {
+        guard let directory else { return nil }
+        var gitDir = directory.appendingPathComponent(".git")
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: gitDir.path, isDirectory: &isDirectory) else {
+            return nil
+        }
+        if !isDirectory.boolValue {
+            guard let contents = try? String(contentsOf: gitDir, encoding: .utf8),
+                  let path = contents.split(separator: "\n").first?
+                      .replacingOccurrences(of: "gitdir:", with: "")
+                      .trimmingCharacters(in: .whitespaces) else { return nil }
+            gitDir = URL(fileURLWithPath: path, relativeTo: directory).standardizedFileURL
+        }
+        guard let head = try? String(contentsOf: gitDir.appendingPathComponent("HEAD"), encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        if head.hasPrefix("ref: refs/heads/") {
+            return String(head.dropFirst("ref: refs/heads/".count))
+        }
+        return String(head.prefix(7))
+    }
+
+    private var composerCard: some View {
         VStack(alignment: .leading, spacing: 0) {
             TextField("Describe what to build…", text: $workspace.prompt, axis: .vertical)
                 .textFieldStyle(.plain)
@@ -231,23 +326,15 @@ private struct SessionContentView: View {
             RoundedRectangle(cornerRadius: AgentWorkspacePalette.surfaceRadius)
                 .stroke(
                     isPromptFocused
-                        ? AgentWorkspacePalette.cyan.opacity(0.42)
+                        ? AgentWorkspacePalette.cyan.opacity(0.35)
                         : AgentWorkspacePalette.inputCardRim,
                     lineWidth: 1
                 )
         }
-        .overlay { TopHighlight(cornerRadius: AgentWorkspacePalette.surfaceRadius) }
-        .shadow(color: .black.opacity(0.26), radius: 14, x: 0, y: 6)
-        .frame(maxWidth: AgentWorkspaceLayout.contentColumnWidth)
-        // Center the card on the same axis as the conversation column.
-        .frame(maxWidth: .infinity)
-        .padding(.leading, 18)
-        .padding(.trailing, 18 + AgentWorkspaceLayout.bubbleTailInset)
-        .padding(.top, 6)
-        .padding(.bottom, 16)
-        .disabled(!workspace.isComposerInteractionEnabled)
-        .animation(.easeOut(duration: 0.15), value: isPromptFocused)
+        .shadow(color: .black.opacity(0.22), radius: 8, x: 0, y: 4)
     }
+
+    @State private var gitBranch: String?
 
     private func selectorMenu<Option: Identifiable & Equatable, Chip: View>(
         options: [Option],
@@ -285,21 +372,37 @@ private struct SessionContentView: View {
     }
 
     private func embeddedTerminal(height: CGFloat) -> some View {
-        TerminalPanel(
-            session: terminalSession,
-            focusRequestID: terminalFocusRequestID,
-            onFocus: onTerminalFocus,
-            onClose: {},
-            onResize: { _, _ in },
-            onResizeEnded: {},
-            rendererPolicy: rendererPolicy,
-            showsChrome: false,
-            showsResizeHandles: false
-        )
-        .frame(height: height)
-        .padding(.trailing, AgentWorkspaceLayout.bubbleTailInset)
-        .background(AgentWorkspacePalette.terminal)
-        .overlay(alignment: .top) { EdgeFade(edge: .top) }
+        VStack(spacing: 0) {
+            // Clear separator so the terminal reads as its own panel, like an
+            // IDE's bottom terminal divider.
+            HStack(spacing: 8) {
+                Text("TERMINAL")
+                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                    .tracking(1.2)
+                    .foregroundStyle(AgentWorkspacePalette.subtle)
+                Rectangle()
+                    .fill(Color.white.opacity(0.10))
+                    .frame(height: 1)
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, 14 + AgentWorkspaceLayout.bubbleTailInset)
+            .frame(height: 24)
+            .background(AgentWorkspacePalette.headerGradient)
+            TerminalPanel(
+                session: terminalSession,
+                focusRequestID: terminalFocusRequestID,
+                onFocus: onTerminalFocus,
+                onClose: {},
+                onResize: { _, _ in },
+                onResizeEnded: {},
+                rendererPolicy: rendererPolicy,
+                showsChrome: false,
+                showsResizeHandles: false
+            )
+            .frame(height: height)
+            .padding(.trailing, AgentWorkspaceLayout.bubbleTailInset)
+            .background(AgentWorkspacePalette.terminal)
+        }
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
@@ -387,8 +490,11 @@ private struct NewThreadPane: View {
                 .padding(.horizontal, 13)
                 .frame(height: 32)
                 .background(AgentWorkspacePalette.control)
-                .overlay { Capsule().stroke(AgentWorkspacePalette.hairline, lineWidth: 1) }
-                .clipShape(Capsule())
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(Color.white.opacity(0.10), lineWidth: 1)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Choose working folder")
@@ -404,7 +510,7 @@ private struct NewThreadPane: View {
                 .padding(.horizontal, 20)
                 .frame(height: 38)
                 .background(AgentWorkspacePalette.sendGradient)
-                .clipShape(Capsule())
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("New thread")
@@ -476,13 +582,10 @@ private struct SessionSidebar: View {
         .frame(maxHeight: .infinity)
         .background(AgentWorkspacePalette.sidebarGradient)
         .overlay(alignment: .trailing) {
-            LinearGradient(
-                colors: [.clear, Color.black.opacity(0.20)],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
-            .frame(width: 10)
-            .allowsHitTesting(false)
+            Rectangle()
+                .fill(AgentWorkspacePalette.hairline)
+                .frame(width: 1)
+                .allowsHitTesting(false)
         }
         .accessibilityLabel("Sessions")
     }
@@ -665,7 +768,7 @@ private struct HeaderIconButtonStyle: ButtonStyle {
             .background(
                 (isHovered || configuration.isPressed) ? AgentWorkspacePalette.controlHover : AgentWorkspacePalette.control
             )
-            .clipShape(Circle())
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .scaleEffect(configuration.isPressed ? 0.92 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
             .animation(.easeOut(duration: 0.14), value: isHovered)
@@ -695,7 +798,6 @@ private struct AgentPromptCard: View {
         .overlay(alignment: .leading) {
             Rectangle().fill(prompt.provider.tint).frame(width: 2)
         }
-        .overlay { TopHighlight(cornerRadius: AgentWorkspacePalette.cardRadius) }
         .clipShape(RoundedRectangle(cornerRadius: AgentWorkspacePalette.cardRadius))
     }
 }
@@ -711,7 +813,7 @@ private struct AgentTag: View {
             .padding(.horizontal, 7)
             .padding(.vertical, 4)
             .background(tint.opacity(0.14))
-            .clipShape(Capsule())
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
     }
 }
 
@@ -734,9 +836,12 @@ private struct AgentChoicePill<Icon: View>: View {
         .padding(.horizontal, 11)
         .frame(height: 30)
         .background(Color.white.opacity(isHovered ? 0.13 : 0.08))
-        .overlay { Capsule().stroke(Color.white.opacity(isHovered ? 0.22 : 0.13), lineWidth: 1) }
-        .clipShape(Capsule())
-        .contentShape(Capsule())
+        .overlay {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .stroke(Color.white.opacity(isHovered ? 0.22 : 0.10), lineWidth: 1)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         .animation(.easeOut(duration: 0.14), value: isHovered)
         .onHover { isHovered = $0 }
     }
@@ -780,16 +885,10 @@ private struct WorkspaceSendButtonStyle: ButtonStyle {
             .clipShape(Circle())
             .overlay {
                 Circle().stroke(
-                    enabled ? Color.white.opacity(isHovered ? 0.32 : 0.16) : AgentWorkspacePalette.hairline,
+                    enabled ? Color.white.opacity(isHovered ? 0.28 : 0.14) : AgentWorkspacePalette.hairline,
                     lineWidth: 1
                 )
             }
-            .shadow(
-                color: enabled ? AgentWorkspacePalette.cyan.opacity(isHovered ? 0.30 : 0.16) : .clear,
-                radius: isHovered ? 10 : 6,
-                x: 0,
-                y: 2
-            )
             .opacity(enabled ? (configuration.isPressed ? 0.82 : 1) : 0.55)
             .scaleEffect(configuration.isPressed ? 0.94 : (isHovered ? 1.04 : 1))
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
@@ -797,77 +896,22 @@ private struct WorkspaceSendButtonStyle: ButtonStyle {
     }
 }
 
-/// A soft, non-edge-to-edge tone shift used in place of hard 1px hairlines to
-/// separate stacked surfaces (header/content, composer/content, terminal/content).
-private struct EdgeFade: View {
-    enum Edge { case top, bottom }
-
-    let edge: Edge
-    var height: CGFloat = 14
-    var opacity: Double = 0.24
-
-    var body: some View {
-        LinearGradient(
-            colors: edge == .top
-                ? [Color.black.opacity(opacity), .clear]
-                : [.clear, Color.black.opacity(opacity)],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-        .frame(height: height)
-        .frame(maxHeight: .infinity, alignment: edge == .top ? .top : .bottom)
-        .allowsHitTesting(false)
-    }
-}
-
-/// A faint top-brighter rim light that reads as an inner glow, giving elevated
-/// cards (composer, prompt bubbles) a lifted feel instead of a flat outline.
-private struct TopHighlight: View {
-    let cornerRadius: CGFloat
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: cornerRadius)
-            .strokeBorder(
-                LinearGradient(
-                    colors: [Color.white.opacity(0.16), .clear],
-                    startPoint: .top,
-                    endPoint: .bottom
-                ),
-                lineWidth: 1
-            )
-            .allowsHitTesting(false)
-    }
-}
-
 private enum AgentWorkspacePalette {
-    // One radius family shared by every rounded surface, stepped along the
-    // app's 4pt spacing base so control / card / dock read as a deliberate set.
-    static let controlRadius: CGFloat = 10
-    static let cardRadius: CGFloat = 14
-    static let surfaceRadius: CGFloat = 18
+    // Compact radius family: flat, professional shadcn-dark proportions.
+    static let controlRadius: CGFloat = 6
+    static let cardRadius: CGFloat = 8
+    static let surfaceRadius: CGFloat = 10
 
-    private static let surfaceTop = Color(red: 0.040, green: 0.074, blue: 0.114)
-    private static let surfaceBottom = Color(red: 0.014, green: 0.030, blue: 0.052)
-    static let surfaceGradient = LinearGradient(colors: [surfaceTop, surfaceBottom], startPoint: .top, endPoint: .bottom)
-
-    private static let headerTop = Color(red: 0.056, green: 0.100, blue: 0.152)
-    private static let headerBottom = Color(red: 0.032, green: 0.068, blue: 0.110)
-    static let headerGradient = LinearGradient(colors: [headerTop, headerBottom], startPoint: .top, endPoint: .bottom)
-
-    private static let composerTop = Color(red: 0.074, green: 0.132, blue: 0.198)
-    private static let composerBottom = Color(red: 0.042, green: 0.086, blue: 0.138)
-    static let composerGradient = LinearGradient(colors: [composerTop, composerBottom], startPoint: .top, endPoint: .bottom)
-
-    // The composer input card is deliberately the brightest surface in the
-    // workspace so the prompt area reads as the primary focus.
-    private static let inputCardTop = Color(red: 0.128, green: 0.196, blue: 0.276)
-    private static let inputCardBottom = Color(red: 0.088, green: 0.148, blue: 0.218)
-    static let inputCardGradient = LinearGradient(colors: [inputCardTop, inputCardBottom], startPoint: .top, endPoint: .bottom)
-    static let inputCardRim = Color.white.opacity(0.16)
-
-    private static let sidebarTop = Color(red: 0.030, green: 0.056, blue: 0.088)
-    private static let sidebarBottom = Color(red: 0.012, green: 0.026, blue: 0.046)
-    static let sidebarGradient = LinearGradient(colors: [sidebarTop, sidebarBottom], startPoint: .top, endPoint: .bottom)
+    // Flat surfaces in one dark-navy family. The historical *Gradient names are
+    // kept so call sites stay stable; each is now a single solid color.
+    static let surfaceGradient = Color(red: 0.039, green: 0.067, blue: 0.110)
+    static let headerGradient = Color(red: 0.055, green: 0.090, blue: 0.135)
+    static let composerGradient = Color(red: 0.055, green: 0.090, blue: 0.135)
+    // The composer input card stays the brightest surface in the workspace so
+    // the prompt area reads as the primary focus.
+    static let inputCardGradient = Color(red: 0.118, green: 0.165, blue: 0.224)
+    static let inputCardRim = Color.white.opacity(0.10)
+    static let sidebarGradient = Color(red: 0.028, green: 0.048, blue: 0.078)
 
     static let input = Color(red: 0.018, green: 0.046, blue: 0.080)
     static let terminal = Color(red: 0.012, green: 0.028, blue: 0.050)
@@ -875,20 +919,18 @@ private enum AgentWorkspacePalette {
     static let control = Color.white.opacity(0.07)
     static let controlHover = Color.white.opacity(0.12)
 
-    private static let rimTop = Color(red: 0.560, green: 0.850, blue: 1.000).opacity(0.40)
-    private static let rimBottom = Color(red: 0.220, green: 0.430, blue: 0.560).opacity(0.14)
-    static let rimGradient = LinearGradient(colors: [rimTop, rimBottom], startPoint: .top, endPoint: .bottom)
+    // Single subtle bubble outline; no gradient rim.
+    static let rimGradient = Color.white.opacity(0.12)
 
-    static let hairline = Color.white.opacity(0.06)
-    static let composerRim = Color.white.opacity(0.09)
+    // Crisp 1px separations share one divider tone; strokes one border tone.
+    static let hairline = Color.white.opacity(0.08)
+    static let composerRim = Color.white.opacity(0.10)
     static let muted = Color(red: 0.800, green: 0.890, blue: 0.970).opacity(0.86)
     static let subtle = Color(red: 0.620, green: 0.750, blue: 0.860).opacity(0.68)
     static let cyan = Color(red: 0.360, green: 0.820, blue: 1.000)
     static let live = Color(red: 0.390, green: 0.920, blue: 0.740)
 
-    private static let sendTop = Color(red: 0.430, green: 0.870, blue: 1.000)
-    private static let sendBottom = Color(red: 0.200, green: 0.640, blue: 0.900)
-    static let sendGradient = LinearGradient(colors: [sendTop, sendBottom], startPoint: .top, endPoint: .bottom)
+    static let sendGradient = Color(red: 0.320, green: 0.760, blue: 0.950)
     static let sendText = Color(red: 0.008, green: 0.048, blue: 0.086)
     static let sendDisabledText = Color.white.opacity(0.38)
     static let logoBackground = Color(red: 0.070, green: 0.180, blue: 0.270)

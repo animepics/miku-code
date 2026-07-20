@@ -7,9 +7,13 @@ final class WorkspaceSessionEntry: ObservableObject, Identifiable {
     let id: UUID
     let createdAt: Date
     /// Thread-specific working directory; nil uses the app default (~/Desktop).
-    let workingDirectory: URL?
+    @Published private(set) var workingDirectory: URL?
     let terminal: TerminalSessionModel
     let agent: AgentWorkspaceModel
+
+    func updateWorkingDirectory(_ url: URL) {
+        workingDirectory = url
+    }
 
     init(
         id: UUID = UUID(),
@@ -112,6 +116,21 @@ final class WorkspaceSessionStore: ObservableObject {
 
     func setDefaultWorkingDirectory(_ url: URL) {
         defaultWorkingDirectory = url
+        persist()
+    }
+
+    /// Change a thread's working directory. The new folder is persisted, becomes
+    /// the default for the next thread, and — when the thread's shell is running
+    /// and no agent run is in flight — the live shell is moved there with `cd`
+    /// so the next run actually executes in the chosen folder.
+    func changeWorkingDirectory(_ url: URL, for id: UUID) {
+        guard let entry = sessions.first(where: { $0.id == id }) else { return }
+        entry.updateWorkingDirectory(url)
+        defaultWorkingDirectory = url
+        if entry.terminal.isRunning, entry.agent.isRunGateOpen {
+            let quoted = "'\(url.path.replacingOccurrences(of: "'", with: "'\"'\"'"))'"
+            _ = entry.terminal.submitAgentCommand("cd \(quoted)")
+        }
         persist()
     }
 
