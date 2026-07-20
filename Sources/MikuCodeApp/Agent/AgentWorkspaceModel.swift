@@ -151,6 +151,9 @@ final class AgentWorkspaceModel: ObservableObject {
     @Published var isTerminalPresented = false
     @Published private(set) var submissionError: String?
     @Published private(set) var runLifecycle: RunLifecycle = .idle
+    /// Fires after a prompt lands in the transcript so the session store can
+    /// persist thread titles/history.
+    var onTranscriptChanged: (() -> Void)?
     private let startRequest: RequestStarter
     private let isForegroundCommandRunning: (TerminalSessionModel) -> Bool
     private weak var runTerminalSession: TerminalSessionModel?
@@ -212,6 +215,7 @@ final class AgentWorkspaceModel: ObservableObject {
         switch submission.delivery {
         case .delivered:
             submittedPrompts.append(agentPrompt)
+            onTranscriptChanged?()
             beginRun(on: terminalSession)
         case .queued:
             pendingPrompt = agentPrompt
@@ -220,6 +224,19 @@ final class AgentWorkspaceModel: ObservableObject {
         prompt = ""
         submissionError = nil
         isTerminalPresented = true
+    }
+
+    /// Rebuilds the transcript from persisted thread state. Only meaningful on a
+    /// freshly created model (restore happens before any live submission).
+    func restoreTranscript(
+        prompts: [AgentPrompt],
+        provider: AgentProvider,
+        approval: AgentApproval
+    ) {
+        guard submittedPrompts.isEmpty, pendingPrompt == nil else { return }
+        submittedPrompts = prompts
+        self.provider = provider
+        self.approval = approval
     }
 
     var isAwaitingPromptDelivery: Bool {
@@ -241,6 +258,7 @@ final class AgentWorkspaceModel: ObservableObject {
         case let .delivered(deliveryToken):
             guard let pendingPrompt, deliveryToken == pendingPromptDeliveryToken else { return }
             submittedPrompts.append(pendingPrompt)
+            onTranscriptChanged?()
             self.pendingPrompt = nil
             pendingPromptDeliveryToken = nil
             submissionError = nil

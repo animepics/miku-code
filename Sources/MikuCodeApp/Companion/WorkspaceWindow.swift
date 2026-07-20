@@ -118,17 +118,14 @@ struct WorkspaceRootView: View {
     }
 
     private func activeSurface(metrics: PresentationLayoutMetrics) -> some View {
-        let selected = sessionStore.selected
-        return ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) {
             AgentWorkspaceView(
                 sessionStore: sessionStore,
-                terminalSession: selected.terminal,
-                workspace: selected.agent,
+                selected: sessionStore.selected,
                 terminalFocusRequestID: presentation.focusRequestID,
                 onTerminalFocus: presentation.requestTerminalFocus,
                 rendererPolicy: terminalRendererPolicy
             )
-            .id(selected.id)
             .frame(width: metrics.terminalFrame.width, height: metrics.terminalFrame.height)
             .position(x: metrics.terminalFrame.midX, y: metrics.terminalFrame.midY)
             Button(action: onClose) {

@@ -26,13 +26,18 @@ final class TerminalSessionModel: ObservableObject {
     private let pendingOutput = PendingTerminalOutputQueue()
     private let persistence: TerminalSessionPersistence
     private let shell: String
+    /// Thread-specific spawn directory. Used when no persisted state restores a
+    /// tracked working directory; nil keeps the default (~/Desktop when present).
+    private let initialWorkingDirectory: String?
 
     init(
         persistence: TerminalSessionPersistence = TerminalSessionPersistence(),
-        shell: String? = nil
+        shell: String? = nil,
+        initialWorkingDirectory: String? = nil
     ) {
         self.persistence = persistence
         self.shell = shell ?? Self.userShell
+        self.initialWorkingDirectory = initialWorkingDirectory
     }
 
     func start() {
@@ -43,12 +48,12 @@ final class TerminalSessionModel: ObservableObject {
         do {
             if let state = try persistence.load(shell: shell) {
                 lastSize = (state.columns, state.rows)
-                workingDirectory = state.workingDirectory
+                workingDirectory = state.workingDirectory ?? initialWorkingDirectory
                 buffer.resize(columns: state.columns, rows: state.rows)
                 buffer.restore(snapshot: state.snapshot, cursorPosition: state.cursorPosition)
             } else {
                 lastSize = (80, 24)
-                workingDirectory = nil
+                workingDirectory = initialWorkingDirectory
                 buffer.reset()
                 buffer.resize(columns: 80, rows: 24)
                 if !persistence.hasShownWelcome() {
@@ -62,7 +67,7 @@ final class TerminalSessionModel: ObservableObject {
             reportPersistenceError("load", error: error)
             buffer.reset()
             lastSize = (80, 24)
-            workingDirectory = nil
+            workingDirectory = initialWorkingDirectory
             buffer.resize(columns: 80, rows: 24)
             isBracketedPasteEnabled = buffer.isBracketedPasteEnabled
             publishSnapshot()

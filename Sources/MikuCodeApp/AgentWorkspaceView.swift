@@ -3,26 +3,30 @@ import SwiftUI
 @MainActor
 struct AgentWorkspaceView: View {
     @ObservedObject var sessionStore: WorkspaceSessionStore
-    @ObservedObject var terminalSession: TerminalSessionModel
-    @ObservedObject var workspace: AgentWorkspaceModel
+    let selected: WorkspaceSessionEntry?
     let terminalFocusRequestID: Int
     let onTerminalFocus: () -> Void
     let rendererPolicy: TerminalRendererPolicy
-    @FocusState private var isPromptFocused: Bool
     @State private var isRimBreathing = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { proxy in
             HStack(spacing: 0) {
-                SessionSidebar(store: sessionStore)
-                VStack(spacing: 0) {
-                    header
-                    conversation
-                    composer
-                    if workspace.isTerminalPresented {
-                        embeddedTerminal(height: AgentWorkspaceLayout.terminalHeight(for: proxy.size.height))
-                    }
+                SessionSidebar(store: sessionStore, onCreate: createThread)
+                if let selected {
+                    SessionContentView(
+                        entry: selected,
+                        terminalSession: selected.terminal,
+                        workspace: selected.agent,
+                        workspaceHeight: proxy.size.height,
+                        terminalFocusRequestID: terminalFocusRequestID,
+                        onTerminalFocus: onTerminalFocus,
+                        rendererPolicy: rendererPolicy
+                    )
+                    .id(selected.id)
+                } else {
+                    NewThreadPane(store: sessionStore)
                 }
             }
             .background(AgentWorkspacePalette.surfaceGradient)
@@ -32,7 +36,6 @@ struct AgentWorkspaceView: View {
             .shadow(color: .black.opacity(0.30), radius: 20, x: 0, y: 10)
         }
         .onAppear {
-            isPromptFocused = true
             guard !reduceMotion else { return }
             withAnimation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true)) {
                 isRimBreathing = true
@@ -42,9 +45,70 @@ struct AgentWorkspaceView: View {
         .accessibilityLabel("MikuCode coding agent workspace")
     }
 
+    /// Sidebar "+" reuses the last chosen folder, otherwise asks for one first.
+    private func createThread() {
+        if sessionStore.defaultWorkingDirectory != nil {
+            sessionStore.createSession()
+        } else if let picked = WorkspaceFolderPicker.choose() {
+            sessionStore.createSession(workingDirectory: picked)
+        }
+    }
+
+    /// A soft glow hugging the bubble's top edge rather than a hard animated
+    /// hairline. The bubble stroke itself now carries the top-brighter /
+    /// bottom-darker gradient (see `AgentWorkspacePalette.rimGradient`); this
+    /// overlay only adds a diffuse breathing highlight above the header.
+    private var animatedRim: some View {
+        LinearGradient(
+            colors: [
+                .clear,
+                AgentWorkspacePalette.cyan.opacity(isRimBreathing ? 0.50 : 0.20),
+                .clear
+            ],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+        .frame(height: 20)
+        .blur(radius: 9)
+        .padding(.trailing, 42)
+        .allowsHitTesting(false)
+    }
+}
+
+/// The conversation + composer + embedded terminal for one selected thread.
+@MainActor
+private struct SessionContentView: View {
+    let entry: WorkspaceSessionEntry
+    @ObservedObject var terminalSession: TerminalSessionModel
+    @ObservedObject var workspace: AgentWorkspaceModel
+    let workspaceHeight: CGFloat
+    let terminalFocusRequestID: Int
+    let onTerminalFocus: () -> Void
+    let rendererPolicy: TerminalRendererPolicy
+    @FocusState private var isPromptFocused: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            conversation
+            composer
+            if workspace.isTerminalPresented {
+                embeddedTerminal(height: AgentWorkspaceLayout.terminalHeight(for: workspaceHeight))
+            }
+        }
+        .onAppear { isPromptFocused = true }
+    }
+
     private var header: some View {
         HStack(spacing: 12) {
             MikuCodeLogo(compact: true)
+            if let folder = entry.abbreviatedWorkingDirectory {
+                Text(folder)
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(AgentWorkspacePalette.subtle)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+            }
             Spacer(minLength: 12)
             WorkspaceStatus(isRunning: terminalSession.isRunning)
             HeaderIconButton(
@@ -72,26 +136,6 @@ struct AgentWorkspaceView: View {
         .overlay(alignment: .bottom) {
             EdgeFade(edge: .bottom)
         }
-    }
-
-    /// A soft glow hugging the bubble's top edge rather than a hard animated
-    /// hairline. The bubble stroke itself now carries the top-brighter /
-    /// bottom-darker gradient (see `AgentWorkspacePalette.rimGradient`); this
-    /// overlay only adds a diffuse breathing highlight above the header.
-    private var animatedRim: some View {
-        LinearGradient(
-            colors: [
-                .clear,
-                AgentWorkspacePalette.cyan.opacity(isRimBreathing ? 0.50 : 0.20),
-                .clear
-            ],
-            startPoint: .leading,
-            endPoint: .trailing
-        )
-        .frame(height: 20)
-        .blur(radius: 9)
-        .padding(.trailing, 42)
-        .allowsHitTesting(false)
     }
 
     private var conversation: some View {
@@ -314,8 +358,83 @@ private struct WorkspaceWelcome: View {
     }
 }
 
+/// Centered empty state shown when no thread is selected: pick a working
+/// folder (or keep the last one) and start a new thread — codex-desktop style.
+@MainActor
+private struct NewThreadPane: View {
+    @ObservedObject var store: WorkspaceSessionStore
+
+    var body: some View {
+        VStack(spacing: 22) {
+            MikuCodeLogo(compact: false)
+            Text("Start a new thread")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(AgentWorkspacePalette.muted)
+
+            Button(action: chooseFolder) {
+                HStack(spacing: 8) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text(folderTitle)
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(AgentWorkspacePalette.subtle)
+                }
+                .foregroundStyle(AgentWorkspacePalette.muted)
+                .padding(.horizontal, 13)
+                .frame(height: 32)
+                .background(AgentWorkspacePalette.control)
+                .overlay { Capsule().stroke(AgentWorkspacePalette.hairline, lineWidth: 1) }
+                .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Choose working folder")
+
+            Button(action: createThread) {
+                HStack(spacing: 8) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 12, weight: .bold))
+                    Text("New thread")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                .foregroundStyle(AgentWorkspacePalette.sendText)
+                .padding(.horizontal, 20)
+                .frame(height: 38)
+                .background(AgentWorkspacePalette.sendGradient)
+                .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("New thread")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.trailing, AgentWorkspaceLayout.bubbleTailInset)
+    }
+
+    private var folderTitle: String {
+        guard let directory = store.defaultWorkingDirectory else { return "Choose folder…" }
+        return (directory.path as NSString).abbreviatingWithTildeInPath
+    }
+
+    private func chooseFolder() {
+        guard let picked = WorkspaceFolderPicker.choose() else { return }
+        store.setDefaultWorkingDirectory(picked)
+    }
+
+    private func createThread() {
+        if store.defaultWorkingDirectory == nil,
+           let picked = WorkspaceFolderPicker.choose() {
+            store.setDefaultWorkingDirectory(picked)
+        }
+        store.createSession()
+    }
+}
+
 private struct SessionSidebar: View {
     @ObservedObject var store: WorkspaceSessionStore
+    let onCreate: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -328,10 +447,9 @@ private struct SessionSidebar: View {
                 HeaderIconButton(
                     symbol: "plus",
                     label: "New session",
-                    tint: AgentWorkspacePalette.muted
-                ) {
-                    store.createSession()
-                }
+                    tint: AgentWorkspacePalette.muted,
+                    action: onCreate
+                )
             }
             .padding(.leading, 16)
             .padding(.trailing, 10)
@@ -384,9 +502,16 @@ private struct SessionRow: View {
                     .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(isSelected ? .white : AgentWorkspacePalette.muted)
                     .lineLimit(1)
-                Text(entry.createdAt.formatted(date: .omitted, time: .shortened))
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(AgentWorkspacePalette.subtle)
+                HStack(spacing: 5) {
+                    Text(entry.createdAt.formatted(date: .omitted, time: .shortened))
+                    if let folder = entry.abbreviatedWorkingDirectory {
+                        Text(folder)
+                            .lineLimit(1)
+                            .truncationMode(.head)
+                    }
+                }
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(AgentWorkspacePalette.subtle)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 10)

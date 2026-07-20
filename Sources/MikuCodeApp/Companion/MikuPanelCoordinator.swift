@@ -21,9 +21,10 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
         ordersFront: Bool = true
     ) {
         self.screenFrame = screenFrame
+        // nil in production: the store restores persisted threads (or starts
+        // empty, showing the new-thread pane). Injected terminals are for tests.
         let initialTerminal = terminalSession
             ?? (terminalWorkspace?.focusedSession as? TerminalSessionModel)
-            ?? TerminalSessionModel()
         sessionStore = WorkspaceSessionStore(initialTerminal: initialTerminal)
         presentation = AppPresentationStore(terminalLifecycle: sessionStore)
         self.ordersFront = ordersFront
@@ -119,6 +120,10 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
 
     func shutdown() {
         _ = presentation.requestClose()
+        // Termination does not run the closing animation task, so stop the
+        // threads directly: each terminal saves its snapshot and the store
+        // persists the thread index.
+        sessionStore.stop()
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
