@@ -3,17 +3,26 @@ import XCTest
 
 @MainActor
 final class AgentRunRequestTests: XCTestCase {
-    func testCodexCommandUsesApprovalSandbox() throws {
+    func testCodexCommandUsesApprovalSandboxAndStructuredOutput() throws {
         let plan = try XCTUnwrap(AgentRunRequest(provider: .codex, approval: .plan, prompt: "inspect"))
         let accept = try XCTUnwrap(AgentRunRequest(provider: .codex, approval: .accept, prompt: "edit"))
         let auto = try XCTUnwrap(AgentRunRequest(provider: .codex, approval: .auto, prompt: "ship"))
 
-        XCTAssertEqual(plan.shellCommand, "codex exec --sandbox read-only 'inspect'")
-        XCTAssertEqual(accept.shellCommand, "codex exec --sandbox workspace-write 'edit'")
-        XCTAssertEqual(auto.shellCommand, "codex exec --sandbox danger-full-access 'ship'")
+        XCTAssertEqual(
+            plan.headlessCommand,
+            "codex exec --json --skip-git-repo-check --sandbox read-only 'inspect'"
+        )
+        XCTAssertEqual(
+            accept.headlessCommand,
+            "codex exec --json --skip-git-repo-check --sandbox workspace-write 'edit'"
+        )
+        XCTAssertEqual(
+            auto.headlessCommand,
+            "codex exec --json --skip-git-repo-check --sandbox danger-full-access 'ship'"
+        )
     }
 
-    func testClaudeCommandUsesMatchingPermissionMode() throws {
+    func testClaudeCommandStreamsJSONWithMatchingPermissionMode() throws {
         let request = try XCTUnwrap(AgentRunRequest(
             provider: .claude,
             approval: .accept,
@@ -21,8 +30,9 @@ final class AgentRunRequestTests: XCTestCase {
         ))
 
         XCTAssertEqual(
-            request.shellCommand,
-            "claude --permission-mode acceptEdits 'make the change'"
+            request.headlessCommand,
+            "claude -p --verbose --output-format stream-json"
+                + " --permission-mode acceptEdits 'make the change'"
         )
     }
 
@@ -33,14 +43,17 @@ final class AgentRunRequestTests: XCTestCase {
             prompt: "fix user's command"
         ))
 
-        XCTAssertEqual(request.shellCommand, "codex exec --sandbox read-only 'fix user'\"'\"'s command'")
+        XCTAssertEqual(
+            request.headlessCommand,
+            "codex exec --json --skip-git-repo-check --sandbox read-only 'fix user'\"'\"'s command'"
+        )
     }
 
     func testRejectsUnsupportedProviderAndTerminalControlCharacters() {
         XCTAssertNil(AgentRunRequest(provider: .pi, approval: .auto, prompt: "inspect"))
         XCTAssertNil(AgentRunRequest(provider: .codex, approval: .accept, prompt: "stop\u{0003}now"))
         // ESC (used by terminal escape sequences) must still be rejected even
-        // though newline and tab are now allowed.
+        // though newline and tab are allowed.
         XCTAssertNil(AgentRunRequest(provider: .codex, approval: .accept, prompt: "esc\u{001B}[2J"))
     }
 
@@ -51,257 +64,257 @@ final class AgentRunRequestTests: XCTestCase {
             prompt: "first line\nsecond line\twith tab"
         ))
 
-        // POSIX single quotes keep newline and tab literal, so the two-line prompt
-        // survives the shell wrapping intact as a single argument.
         XCTAssertEqual(
-            request.shellCommand,
-            "codex exec --sandbox workspace-write 'first line\nsecond line\twith tab'"
+            request.headlessCommand,
+            "codex exec --json --skip-git-repo-check --sandbox workspace-write 'first line\nsecond line\twith tab'"
         )
     }
+}
 
-    func testRunGateBlocksSecondSubmissionWhileAgentRuns() {
-        let probe = ForegroundStateProbe()
-        let workspace = AgentWorkspaceModel(
-            startRequest: { _, _ in
-                TerminalAgentInputSubmission(delivery: .delivered, deliveryToken: UUID())
-            },
-            isForegroundCommandRunning: { _ in probe.isRunning }
-        )
-        let terminal = TerminalSessionModel(
-            persistence: TerminalSessionPersistence(url: nil),
-            shell: "/bin/sh"
-        )
+@MainActor
+final class AgentWorkspaceModelTests: XCTestCase {
+    private func makeWorkspace() -> (AgentWorkspaceModel, RunnerSpy) {
+        let spy = RunnerSpy()
+        let workspace = AgentWorkspaceModel(makeRunner: { request, workingDirectory in
+            spy.record(request: request, workingDirectory: workingDirectory)
+        })
+        return (workspace, spy)
+    }
+
+    func testSubmitRecordsPromptStartsRunAndNeverOpensTerminal() throws {
+        let (workspace, spy) = makeWorkspace()
         workspace.prompt = "run A"
 
-        workspace.submit(to: terminal)
+        workspace.submit(workingDirectory: URL(fileURLWithPath: "/tmp/project"))
 
         XCTAssertEqual(workspace.runLifecycle, .running)
         XCTAssertFalse(workspace.isRunGateOpen)
         XCTAssertEqual(workspace.submittedPrompts.map(\.text), ["run A"])
+        XCTAssertEqual(workspace.prompt, "")
+        // The terminal is auxiliary: submitting must not present it.
+        XCTAssertFalse(workspace.isTerminalPresented)
+        XCTAssertEqual(try XCTUnwrap(spy.lastRunner).launchCount, 1)
+        XCTAssertEqual(spy.lastWorkingDirectory?.path, "/tmp/project")
+    }
+
+    func testRunGateBlocksSecondSubmissionWhileAgentRuns() {
+        let (workspace, _) = makeWorkspace()
+        workspace.prompt = "run A"
+        workspace.submit(workingDirectory: nil)
 
         workspace.prompt = "run B"
-        workspace.submit(to: terminal)
+        workspace.submit(workingDirectory: nil)
 
         XCTAssertEqual(workspace.submittedPrompts.map(\.text), ["run A"])
         XCTAssertEqual(workspace.submissionError, "An agent run is already in progress.")
     }
 
-    func testRunReturnsToIdleWhenForegroundReturnsToShell() {
-        let probe = ForegroundStateProbe()
-        let workspace = AgentWorkspaceModel(
-            startRequest: { _, _ in
-                TerminalAgentInputSubmission(delivery: .delivered, deliveryToken: UUID())
-            },
-            isForegroundCommandRunning: { _ in probe.isRunning }
-        )
-        let terminal = TerminalSessionModel(
-            persistence: TerminalSessionPersistence(url: nil),
-            shell: "/bin/sh"
-        )
+    func testStreamEventsRenderAssistantToolAndErrorItems() throws {
+        let (workspace, spy) = makeWorkspace()
         workspace.prompt = "run A"
-        workspace.submit(to: terminal)
+        workspace.submit(workingDirectory: nil)
+        let runner = try XCTUnwrap(spy.lastRunner)
 
-        // Startup race: the shell echoes the command line before it forks the
-        // agent, so foreground is still the shell — this must NOT end the run.
-        probe.isRunning = false
-        terminal.onOutputFlush?()
-        XCTAssertEqual(workspace.runLifecycle, .running)
-
-        // Agent takes the PTY foreground.
-        probe.isRunning = true
-        terminal.onOutputFlush?()
-        XCTAssertEqual(workspace.runLifecycle, .running)
-
-        // Agent exits, the shell reclaims the foreground and redraws its prompt.
-        probe.isRunning = false
-        terminal.onOutputFlush?()
-        XCTAssertEqual(workspace.runLifecycle, .idle)
-        XCTAssertTrue(workspace.isRunGateOpen)
-    }
-
-    func testRunResolvesAfterStartupGraceWhenAgentNeverTakesForeground() {
-        let probe = ForegroundStateProbe()
-        probe.isRunning = false
-        let workspace = AgentWorkspaceModel(
-            startRequest: { _, _ in
-                TerminalAgentInputSubmission(delivery: .delivered, deliveryToken: UUID())
-            },
-            isForegroundCommandRunning: { _ in probe.isRunning },
-            runStartupGrace: .zero
-        )
-        let terminal = TerminalSessionModel(
-            persistence: TerminalSessionPersistence(url: nil),
-            shell: "/bin/sh"
-        )
-        workspace.prompt = "run missing-binary"
-        workspace.submit(to: terminal)
-        XCTAssertEqual(workspace.runLifecycle, .running)
-
-        // The binary never launches ("command not found"): foreground stays the
-        // shell on every flush. Past the startup grace the run must resolve
-        // instead of locking the composer forever.
-        terminal.onOutputFlush?()
-        XCTAssertEqual(workspace.runLifecycle, .idle)
-        XCTAssertTrue(workspace.isRunGateOpen)
-    }
-
-    func testRunStaysRunningWithinStartupGraceWhileForegroundIsStillShell() {
-        let probe = ForegroundStateProbe()
-        probe.isRunning = false
-        let workspace = AgentWorkspaceModel(
-            startRequest: { _, _ in
-                TerminalAgentInputSubmission(delivery: .delivered, deliveryToken: UUID())
-            },
-            isForegroundCommandRunning: { _ in probe.isRunning },
-            runStartupGrace: .seconds(60)
-        )
-        let terminal = TerminalSessionModel(
-            persistence: TerminalSessionPersistence(url: nil),
-            shell: "/bin/sh"
-        )
-        workspace.prompt = "run A"
-        workspace.submit(to: terminal)
-
-        // Within the grace window a shell-foreground flush is still the startup
-        // race, not a completion.
-        terminal.onOutputFlush?()
-        XCTAssertEqual(workspace.runLifecycle, .running)
-        XCTAssertFalse(workspace.isRunGateOpen)
-    }
-
-    func testQueuedPromptStartsRunOnlyAfterDelivery() throws {
-        let probe = ForegroundStateProbe()
-        let workspace = AgentWorkspaceModel(
-            startRequest: { _, _ in
-                TerminalAgentInputSubmission(delivery: .queued, deliveryToken: UUID())
-            },
-            isForegroundCommandRunning: { _ in probe.isRunning }
-        )
-        let terminal = TerminalSessionModel(
-            persistence: TerminalSessionPersistence(url: nil),
-            shell: "/bin/sh"
-        )
-        workspace.prompt = "queued run"
-        workspace.submit(to: terminal)
-
-        XCTAssertEqual(workspace.runLifecycle, .idle)
-        XCTAssertFalse(workspace.isRunGateOpen)
-
-        let token = try XCTUnwrap(workspace.pendingPromptDeliveryToken)
-        terminal.onInputDeliveryUpdate?(.delivered(token))
-
-        XCTAssertEqual(workspace.runLifecycle, .running)
-        XCTAssertFalse(workspace.isRunGateOpen)
-    }
-
-    func testSessionEndResetsRunToIdle() {
-        let probe = ForegroundStateProbe()
-        probe.isRunning = true
-        let workspace = AgentWorkspaceModel(
-            startRequest: { _, _ in
-                TerminalAgentInputSubmission(delivery: .delivered, deliveryToken: UUID())
-            },
-            isForegroundCommandRunning: { _ in probe.isRunning }
-        )
-        let terminal = TerminalSessionModel(
-            persistence: TerminalSessionPersistence(url: nil),
-            shell: "/bin/sh"
-        )
-        workspace.prompt = "run A"
-        workspace.submit(to: terminal)
-        XCTAssertEqual(workspace.runLifecycle, .running)
-
-        terminal.onInputDeliveryUpdate?(.sessionEnded)
+        runner.onEvent?(.assistantText("Looking at the code."))
+        runner.onEvent?(.toolUse(name: "Edit", detail: "Sources/App/Main.swift"))
+        runner.onEvent?(.assistantText("Done."))
+        runner.onCompletion?(.exited(0))
 
         XCTAssertEqual(workspace.runLifecycle, .idle)
         XCTAssertTrue(workspace.isRunGateOpen)
+        XCTAssertEqual(workspace.transcript.count, 4)
+        guard case let .prompt(prompt) = workspace.transcript[0],
+              case let .assistant(first) = workspace.transcript[1],
+              case let .tool(tool) = workspace.transcript[2],
+              case let .assistant(second) = workspace.transcript[3] else {
+            return XCTFail("Unexpected transcript shape: \(workspace.transcript)")
+        }
+        XCTAssertEqual(prompt.text, "run A")
+        XCTAssertEqual(first.text, "Looking at the code.")
+        XCTAssertEqual(tool.name, "Edit")
+        XCTAssertEqual(tool.detail, "Sources/App/Main.swift")
+        XCTAssertTrue(tool.isCodeChange)
+        XCTAssertEqual(second.text, "Done.")
     }
 
-    func testDoesNotRecordPromptUntilLocalTerminalStarts() {
-        let workspace = AgentWorkspaceModel()
-        let terminal = TerminalSessionModel(
-            persistence: TerminalSessionPersistence(url: nil),
-            shell: "/bin/sh"
-        )
-        workspace.prompt = "implement this"
+    func testConsecutiveAssistantTextMergesIntoOneMessage() throws {
+        let (workspace, spy) = makeWorkspace()
+        workspace.prompt = "run A"
+        workspace.submit(workingDirectory: nil)
+        let runner = try XCTUnwrap(spy.lastRunner)
 
-        workspace.submit(to: terminal)
+        runner.onEvent?(.assistantText("First paragraph."))
+        runner.onEvent?(.assistantText("Second paragraph."))
 
-        XCTAssertTrue(workspace.submittedPrompts.isEmpty)
-        XCTAssertEqual(workspace.submissionError, "The local terminal is still opening.")
+        XCTAssertEqual(workspace.transcript.count, 2)
+        guard case let .assistant(message) = workspace.transcript[1] else {
+            return XCTFail("Expected one merged assistant message")
+        }
+        XCTAssertEqual(message.text, "First paragraph.\n\nSecond paragraph.")
     }
 
-    func testQueuedPromptIsRecordedOnlyAfterTerminalDelivery() throws {
-        let workspace = AgentWorkspaceModel(startRequest: { _, _ in
-            TerminalAgentInputSubmission(delivery: .queued, deliveryToken: UUID())
+    func testNonZeroExitAppendsErrorNoticeAndReopensGate() throws {
+        let (workspace, spy) = makeWorkspace()
+        workspace.prompt = "run A"
+        workspace.submit(workingDirectory: nil)
+
+        try XCTUnwrap(spy.lastRunner).onCompletion?(.exited(127))
+
+        XCTAssertEqual(workspace.runLifecycle, .idle)
+        guard case let .notice(notice) = try XCTUnwrap(workspace.transcript.last) else {
+            return XCTFail("Expected an error notice")
+        }
+        XCTAssertTrue(notice.isError)
+        XCTAssertEqual(notice.text, "The agent exited with status 127.")
+    }
+
+    func testStreamErrorEventSuppressesGenericExitNotice() throws {
+        let (workspace, spy) = makeWorkspace()
+        workspace.prompt = "run A"
+        workspace.submit(workingDirectory: nil)
+        let runner = try XCTUnwrap(spy.lastRunner)
+
+        runner.onEvent?(.completed(isError: true, summary: "Credit balance too low"))
+        runner.onCompletion?(.exited(1))
+
+        let notices = workspace.transcript.compactMap { item -> AgentRunNotice? in
+            if case let .notice(notice) = item { return notice }
+            return nil
+        }
+        XCTAssertEqual(notices.map(\.text), ["Credit balance too low"])
+    }
+
+    func testLaunchFailureKeepsPromptAndReportsError() {
+        let spy = RunnerSpy()
+        spy.launchSucceeds = false
+        let workspace = AgentWorkspaceModel(makeRunner: { request, workingDirectory in
+            spy.record(request: request, workingDirectory: workingDirectory)
         })
-        let terminal = TerminalSessionModel(
-            persistence: TerminalSessionPersistence(url: nil),
-            shell: "/bin/sh"
-        )
-        workspace.prompt = "wait for capacity"
-
-        workspace.submit(to: terminal)
-
-        XCTAssertTrue(workspace.submittedPrompts.isEmpty)
-        XCTAssertEqual(workspace.pendingPrompt?.text, "wait for capacity")
-        XCTAssertTrue(workspace.isAwaitingPromptDelivery)
-        XCTAssertFalse(workspace.isComposerInteractionEnabled)
-
-        let token = try XCTUnwrap(workspace.pendingPromptDeliveryToken)
-        terminal.onInputDeliveryUpdate?(.delivered(token))
-
-        XCTAssertEqual(workspace.submittedPrompts.map(\.text), ["wait for capacity"])
-        XCTAssertNil(workspace.pendingPrompt)
-        XCTAssertFalse(workspace.isAwaitingPromptDelivery)
-        XCTAssertTrue(workspace.isComposerInteractionEnabled)
-    }
-
-    func testQueuedPromptIsRestoredWhenTerminalRejectsItLater() throws {
-        let workspace = AgentWorkspaceModel(startRequest: { _, _ in
-            TerminalAgentInputSubmission(delivery: .queued, deliveryToken: UUID())
-        })
-        let terminal = TerminalSessionModel(
-            persistence: TerminalSessionPersistence(url: nil),
-            shell: "/bin/sh"
-        )
-        workspace.prompt = "retry after failure"
-
-        workspace.submit(to: terminal)
-        let token = try XCTUnwrap(workspace.pendingPromptDeliveryToken)
         workspace.provider = .claude
-        workspace.approval = .auto
-        workspace.prompt = "new draft"
-        terminal.onInputDeliveryUpdate?(.failed(token, .systemCall("write", EIO)))
+        workspace.prompt = "run A"
 
-        XCTAssertTrue(workspace.submittedPrompts.isEmpty)
-        XCTAssertNil(workspace.pendingPrompt)
-        XCTAssertEqual(workspace.prompt, "retry after failure")
-        XCTAssertEqual(workspace.provider, .codex)
-        XCTAssertEqual(workspace.approval, .accept)
-        XCTAssertTrue(workspace.isComposerInteractionEnabled)
-        XCTAssertEqual(workspace.submissionError, "The queued prompt was not delivered.")
+        workspace.submit(workingDirectory: nil)
+
+        XCTAssertEqual(workspace.runLifecycle, .idle)
+        XCTAssertTrue(workspace.transcript.isEmpty)
+        XCTAssertEqual(workspace.prompt, "run A")
+        XCTAssertEqual(workspace.submissionError, "The Claude CLI could not be launched.")
     }
 
-    func testStaleDeliveryCannotConfirmNewPendingPrompt() throws {
-        let workspace = AgentWorkspaceModel(startRequest: { _, _ in
-            TerminalAgentInputSubmission(delivery: .queued, deliveryToken: UUID())
-        })
-        let terminal = TerminalSessionModel(
-            persistence: TerminalSessionPersistence(url: nil),
-            shell: "/bin/sh"
-        )
-        workspace.prompt = "only the matching write may confirm this"
+    func testCancelRunForwardsToActiveRunner() throws {
+        let (workspace, spy) = makeWorkspace()
+        workspace.prompt = "run A"
+        workspace.submit(workingDirectory: nil)
 
-        workspace.submit(to: terminal)
-        terminal.onInputDeliveryUpdate?(.delivered(UUID()))
+        workspace.cancelRun()
 
-        XCTAssertTrue(workspace.submittedPrompts.isEmpty)
-        XCTAssertNotNil(workspace.pendingPrompt)
+        XCTAssertEqual(try XCTUnwrap(spy.lastRunner).cancelCount, 1)
+    }
+
+    /// Cancelling forwards to the runner but does not synchronously reopen the
+    /// gate: the runner is the source of truth and reports back via
+    /// `onCompletion` once the subprocess actually terminates.
+    func testCancelRunKeepsLifecycleRunningUntilRunnerReportsCompletion() throws {
+        let (workspace, spy) = makeWorkspace()
+        workspace.prompt = "run A"
+        workspace.submit(workingDirectory: nil)
+
+        workspace.cancelRun()
+
+        XCTAssertEqual(workspace.runLifecycle, .running)
+        XCTAssertFalse(workspace.isRunGateOpen)
+
+        try XCTUnwrap(spy.lastRunner).onCompletion?(.terminated)
+
+        XCTAssertEqual(workspace.runLifecycle, .idle)
+        XCTAssertTrue(workspace.isRunGateOpen)
+    }
+
+    /// Pins the `.terminated` outcome's notice text and error flag, since the
+    /// stop button relies on this to tell the user the run was cancelled.
+    func testTerminatedCompletionReopensGateAndAddsStoppedNotice() throws {
+        let (workspace, spy) = makeWorkspace()
+        workspace.prompt = "run A"
+        workspace.submit(workingDirectory: nil)
+
+        try XCTUnwrap(spy.lastRunner).onCompletion?(.terminated)
+
+        XCTAssertEqual(workspace.runLifecycle, .idle)
+        XCTAssertTrue(workspace.isRunGateOpen)
+        guard case let .notice(notice) = try XCTUnwrap(workspace.transcript.last) else {
+            return XCTFail("Expected a stopped notice")
+        }
+        XCTAssertTrue(notice.isError)
+        XCTAssertEqual(notice.text, "The agent run was stopped.")
+    }
+
+    func testRestoreTranscriptOnlyAppliesToFreshModel() {
+        let (workspace, _) = makeWorkspace()
+        let items: [AgentTranscriptItem] = [
+            .prompt(AgentPrompt(provider: .claude, approval: .auto, text: "restored")),
+            .assistant(AgentAssistantMessage(provider: .claude, text: "reply"))
+        ]
+
+        workspace.restoreTranscript(items: items, provider: .claude, approval: .auto)
+
+        XCTAssertEqual(workspace.transcript.count, 2)
+        XCTAssertEqual(workspace.provider, .claude)
+        XCTAssertEqual(workspace.approval, .auto)
+
+        // A second restore must not clobber the live transcript.
+        workspace.restoreTranscript(items: [], provider: .codex, approval: .plan)
+        XCTAssertEqual(workspace.transcript.count, 2)
+    }
+}
+
+final class ComposerActionTests: XCTestCase {
+    func testIdleUsesSendModeReflectingCanSubmit() {
+        XCTAssertEqual(composerAction(for: .idle, canSubmit: true), .send(enabled: true))
+        XCTAssertEqual(composerAction(for: .idle, canSubmit: false), .send(enabled: false))
+    }
+
+    func testRunningAlwaysUsesStopModeRegardlessOfCanSubmit() {
+        // canSubmit is false in practice once a run starts, but stop mode must
+        // not depend on that: it is driven by runLifecycle alone.
+        XCTAssertEqual(composerAction(for: .running, canSubmit: false), .stop)
+        XCTAssertEqual(composerAction(for: .running, canSubmit: true), .stop)
     }
 }
 
 @MainActor
-private final class ForegroundStateProbe {
-    var isRunning = false
+private final class RunnerSpy {
+    var launchSucceeds = true
+    private(set) var lastRunner: FakeAgentRunProcess?
+    private(set) var lastRequest: AgentRunRequest?
+    private(set) var lastWorkingDirectory: URL?
+
+    func record(request: AgentRunRequest, workingDirectory: URL?) -> FakeAgentRunProcess {
+        let runner = FakeAgentRunProcess(launchSucceeds: launchSucceeds)
+        lastRunner = runner
+        lastRequest = request
+        lastWorkingDirectory = workingDirectory
+        return runner
+    }
+}
+
+@MainActor
+private final class FakeAgentRunProcess: AgentRunProcess {
+    var onEvent: ((AgentStreamEvent) -> Void)?
+    var onCompletion: ((AgentRunOutcome) -> Void)?
+    private let launchSucceeds: Bool
+    private(set) var launchCount = 0
+    private(set) var cancelCount = 0
+
+    init(launchSucceeds: Bool) {
+        self.launchSucceeds = launchSucceeds
+    }
+
+    func launch() -> Bool {
+        launchCount += 1
+        return launchSucceeds
+    }
+
+    func cancel() {
+        cancelCount += 1
+    }
 }

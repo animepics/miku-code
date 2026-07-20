@@ -12,12 +12,43 @@ struct PersistedWorkspaceSession: Codable, Equatable {
     let provider: String
     let approval: String
     let prompts: [PersistedWorkspacePrompt]
+    /// Full conversation (prompts, assistant messages, tool events); decodes as
+    /// nil from pre-transcript index files, which then restore from `prompts`.
+    let transcript: [PersistedWorkspaceTranscriptItem]?
 }
 
 struct PersistedWorkspacePrompt: Codable, Equatable {
     let provider: String
     let approval: String
     let text: String
+}
+
+struct PersistedWorkspaceTranscriptItem: Codable, Equatable {
+    let kind: String
+    let provider: String?
+    let approval: String?
+    let text: String?
+    let name: String?
+    let detail: String?
+    let isError: Bool?
+
+    init(
+        kind: String,
+        provider: String? = nil,
+        approval: String? = nil,
+        text: String? = nil,
+        name: String? = nil,
+        detail: String? = nil,
+        isError: Bool? = nil
+    ) {
+        self.kind = kind
+        self.provider = provider
+        self.approval = approval
+        self.text = text
+        self.name = name
+        self.detail = detail
+        self.isError = isError
+    }
 }
 
 struct PersistedWorkspaceSessionIndex: Codable, Equatable {

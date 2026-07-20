@@ -64,24 +64,37 @@ final class WorkspaceSessionStore: ObservableObject {
     @Published private(set) var defaultWorkingDirectory: URL?
     private let repository: WorkspaceSessionsRepository
     private let shell: String?
+    private let makeAgent: () -> AgentWorkspaceModel
     private var isStarted = false
 
     init(
         repository: WorkspaceSessionsRepository = WorkspaceSessionsRepository(),
         initialTerminal: TerminalSessionModel? = nil,
-        shell: String? = nil
+        shell: String? = nil,
+        makeAgent: @escaping () -> AgentWorkspaceModel = { AgentWorkspaceModel() }
     ) {
         self.repository = repository
         self.shell = shell
+        self.makeAgent = makeAgent
         if let initialTerminal {
             // Injected terminal (tests, previews): single deterministic thread.
-            let entry = WorkspaceSessionEntry(terminal: initialTerminal)
+            let entry = WorkspaceSessionEntry(terminal: initialTerminal, agent: makeAgent())
             wire(entry)
             sessions = [entry]
             selectedID = entry.id
         } else if let index = repository.loadIndex() {
             restore(from: index)
         }
+        // New threads should never run "nowhere": until the user picks a folder,
+        // ~/Desktop is the working directory, mirroring the terminal's default.
+        if defaultWorkingDirectory == nil {
+            defaultWorkingDirectory = Self.desktopDirectory
+        }
+    }
+
+    private static var desktopDirectory: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Desktop", isDirectory: true)
     }
 
     var selected: WorkspaceSessionEntry? {
@@ -100,7 +113,8 @@ final class WorkspaceSessionStore: ObservableObject {
         let entry = WorkspaceSessionEntry(
             id: id,
             workingDirectory: directory,
-            terminal: terminal
+            terminal: terminal,
+            agent: makeAgent()
         )
         wire(entry)
         sessions.append(entry)
@@ -150,11 +164,14 @@ final class WorkspaceSessionStore: ObservableObject {
         persist()
     }
 
-    /// Remove a thread: stop its shell, delete its persisted terminal snapshot,
-    /// and move the selection to a neighboring thread (or none).
+    /// Remove a thread: stop its agent run and shell, delete its persisted
+    /// terminal snapshot, and move the selection to a neighboring thread (or
+    /// none). Cancelling the run matters: a released model cannot kill its
+    /// subprocess, so skipping this would leave the agent running invisibly.
     func deleteSession(_ id: UUID) {
         guard let index = sessions.firstIndex(where: { $0.id == id }) else { return }
         let entry = sessions[index]
+        entry.agent.cancelRun()
         entry.terminal.stop()
         repository.deleteTerminalSnapshot(for: id)
         sessions.remove(at: index)
@@ -186,7 +203,8 @@ final class WorkspaceSessionStore: ObservableObject {
                             approval: $0.approval.rawValue,
                             text: $0.text
                         )
-                    }
+                    },
+                    transcript: entry.agent.transcript.map(Self.persistedItem)
                 )
             }
         )
@@ -203,30 +221,40 @@ final class WorkspaceSessionStore: ObservableObject {
         defaultWorkingDirectory = index.defaultWorkingDirectory.map {
             URL(fileURLWithPath: $0, isDirectory: true)
         }
+        let fallbackDirectory = defaultWorkingDirectory ?? Self.desktopDirectory
         sessions = index.sessions.map { persisted in
+            // Threads persisted before the Desktop default get it on restore so
+            // no thread runs without a working directory.
             let workingDirectory = persisted.workingDirectory.map {
                 URL(fileURLWithPath: $0, isDirectory: true)
-            }
+            } ?? fallbackDirectory
             let terminal = TerminalSessionModel(
                 persistence: repository.terminalPersistence(for: persisted.id),
                 shell: shell,
-                initialWorkingDirectory: workingDirectory?.path
+                initialWorkingDirectory: workingDirectory.path
             )
             let entry = WorkspaceSessionEntry(
                 id: persisted.id,
                 createdAt: persisted.createdAt,
                 workingDirectory: workingDirectory,
                 customTitle: persisted.customTitle,
-                terminal: terminal
+                terminal: terminal,
+                agent: makeAgent()
             )
-            entry.agent.restoreTranscript(
-                prompts: persisted.prompts.map {
-                    AgentPrompt(
+            let items: [AgentTranscriptItem] = if let transcript = persisted.transcript {
+                transcript.compactMap(Self.transcriptItem)
+            } else {
+                // Pre-transcript index files only recorded the prompts.
+                persisted.prompts.map {
+                    .prompt(AgentPrompt(
                         provider: AgentProvider(rawValue: $0.provider) ?? .codex,
                         approval: AgentApproval(rawValue: $0.approval) ?? .accept,
                         text: $0.text
-                    )
-                },
+                    ))
+                }
+            }
+            entry.agent.restoreTranscript(
+                items: items,
                 provider: AgentProvider(rawValue: persisted.provider) ?? .codex,
                 approval: AgentApproval(rawValue: persisted.approval) ?? .accept
             )
@@ -245,6 +273,50 @@ final class WorkspaceSessionStore: ObservableObject {
             self?.persist()
         }
     }
+
+    private static func persistedItem(_ item: AgentTranscriptItem) -> PersistedWorkspaceTranscriptItem {
+        switch item {
+        case let .prompt(prompt):
+            PersistedWorkspaceTranscriptItem(
+                kind: "prompt",
+                provider: prompt.provider.rawValue,
+                approval: prompt.approval.rawValue,
+                text: prompt.text
+            )
+        case let .assistant(message):
+            PersistedWorkspaceTranscriptItem(
+                kind: "assistant",
+                provider: message.provider.rawValue,
+                text: message.text
+            )
+        case let .tool(event):
+            PersistedWorkspaceTranscriptItem(kind: "tool", name: event.name, detail: event.detail)
+        case let .notice(notice):
+            PersistedWorkspaceTranscriptItem(kind: "notice", text: notice.text, isError: notice.isError)
+        }
+    }
+
+    private static func transcriptItem(_ item: PersistedWorkspaceTranscriptItem) -> AgentTranscriptItem? {
+        switch item.kind {
+        case "prompt":
+            .prompt(AgentPrompt(
+                provider: AgentProvider(rawValue: item.provider ?? "") ?? .codex,
+                approval: AgentApproval(rawValue: item.approval ?? "") ?? .accept,
+                text: item.text ?? ""
+            ))
+        case "assistant":
+            .assistant(AgentAssistantMessage(
+                provider: AgentProvider(rawValue: item.provider ?? "") ?? .codex,
+                text: item.text ?? ""
+            ))
+        case "tool":
+            .tool(AgentToolEvent(name: item.name ?? "tool", detail: item.detail))
+        case "notice":
+            .notice(AgentRunNotice(text: item.text ?? "", isError: item.isError ?? false))
+        default:
+            nil
+        }
+    }
 }
 
 extension WorkspaceSessionStore: PresentationTerminalLifecycle {
@@ -257,7 +329,10 @@ extension WorkspaceSessionStore: PresentationTerminalLifecycle {
 
     func stop() {
         isStarted = false
-        sessions.forEach { $0.terminal.stop() }
+        sessions.forEach { entry in
+            entry.agent.cancelRun()
+            entry.terminal.stop()
+        }
         persist()
     }
 }

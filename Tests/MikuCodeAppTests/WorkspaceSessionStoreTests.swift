@@ -93,14 +93,18 @@ final class WorkspaceSessionStoreTests: XCTestCase {
     }
 
     func testSessionTitleTracksFirstSubmittedPromptLine() throws {
-        let terminal = makeTerminal()
-        terminal.start()
-        defer { terminal.stop() }
-        let store = makeStore(initialTerminal: terminal)
+        let store = makeStore(initialTerminal: makeTerminal())
         let entry = try XCTUnwrap(store.selected)
 
-        entry.agent.prompt = "fix the login bug\nthen add tests"
-        entry.agent.submit(to: terminal)
+        entry.agent.restoreTranscript(
+            items: [.prompt(AgentPrompt(
+                provider: .codex,
+                approval: .accept,
+                text: "fix the login bug\nthen add tests"
+            ))],
+            provider: .codex,
+            approval: .accept
+        )
 
         XCTAssertEqual(entry.title, "fix the login bug")
     }
@@ -141,7 +145,7 @@ final class WorkspaceSessionStoreTests: XCTestCase {
         let store = makeStore(repository: repository)
         let entry = store.createSession()
         entry.agent.restoreTranscript(
-            prompts: [AgentPrompt(provider: .codex, approval: .accept, text: "fix the build")],
+            items: [.prompt(AgentPrompt(provider: .codex, approval: .accept, text: "fix the build"))],
             provider: .codex,
             approval: .accept
         )
@@ -200,10 +204,12 @@ final class WorkspaceSessionStoreTests: XCTestCase {
 
         let store = makeStore(repository: repository)
         let first = store.createSession(workingDirectory: workFolder)
-        first.terminal.start()
-        first.agent.prompt = "build the sidebar"
-        first.agent.submit(to: first.terminal)
-        first.terminal.stop()
+        first.agent.restoreTranscript(
+            items: [.prompt(AgentPrompt(provider: .codex, approval: .accept, text: "build the sidebar"))],
+            provider: .codex,
+            approval: .accept
+        )
+        store.persist()
         let second = store.createSession()
         store.select(first.id)
 
@@ -218,6 +224,115 @@ final class WorkspaceSessionStoreTests: XCTestCase {
         XCTAssertEqual(restored.defaultWorkingDirectory?.path, workFolder.path)
         // Restored threads stay stopped until the workspace opens them.
         XCTAssertFalse(restored.sessions[0].terminal.isRunning)
+    }
+
+    func testDefaultWorkingDirectoryFallsBackToDesktop() {
+        let store = makeStore()
+
+        XCTAssertEqual(store.defaultWorkingDirectory?.lastPathComponent, "Desktop")
+
+        // Threads created without an explicit folder inherit the Desktop
+        // default instead of running nowhere.
+        let entry = store.createSession()
+        XCTAssertEqual(entry.workingDirectory?.lastPathComponent, "Desktop")
+    }
+
+    func testDeleteSessionCancelsItsActiveAgentRun() throws {
+        let spy = StoreRunnerSpy()
+        let store = WorkspaceSessionStore(
+            repository: WorkspaceSessionsRepository(directoryURL: nil),
+            shell: "/bin/sh",
+            makeAgent: { AgentWorkspaceModel(makeRunner: { _, _ in spy.makeRunner() }) }
+        )
+        let entry = store.createSession()
+        entry.agent.prompt = "long run"
+        entry.agent.submit(workingDirectory: nil)
+        XCTAssertEqual(entry.agent.runLifecycle, .running)
+
+        store.deleteSession(entry.id)
+
+        XCTAssertEqual(spy.cancelCount, 1)
+    }
+
+    func testStopCancelsActiveAgentRunsInAllSessions() throws {
+        let spy = StoreRunnerSpy()
+        let store = WorkspaceSessionStore(
+            repository: WorkspaceSessionsRepository(directoryURL: nil),
+            shell: "/bin/sh",
+            makeAgent: { AgentWorkspaceModel(makeRunner: { _, _ in spy.makeRunner() }) }
+        )
+        let entry = store.createSession()
+        entry.agent.prompt = "long run"
+        entry.agent.submit(workingDirectory: nil)
+
+        store.stop()
+
+        XCTAssertEqual(spy.cancelCount, 1)
+    }
+
+    func testFullTranscriptRoundTripsAcrossStoreInstances() throws {
+        let directory = try makeTemporaryRepositoryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let repository = WorkspaceSessionsRepository(directoryURL: directory)
+
+        let store = makeStore(repository: repository)
+        let entry = store.createSession()
+        entry.agent.restoreTranscript(
+            items: [
+                .prompt(AgentPrompt(provider: .claude, approval: .auto, text: "add a login page")),
+                .assistant(AgentAssistantMessage(provider: .claude, text: "Starting with the form.")),
+                .tool(AgentToolEvent(name: "Edit", detail: "Sources/App/Login.swift")),
+                .notice(AgentRunNotice(text: "The agent exited with status 1.", isError: true))
+            ],
+            provider: .claude,
+            approval: .auto
+        )
+        store.persist()
+
+        let restored = makeStore(repository: repository)
+        let transcript = try XCTUnwrap(restored.selected?.agent.transcript)
+        XCTAssertEqual(transcript.count, 4)
+        guard case let .prompt(prompt) = transcript[0],
+              case let .assistant(message) = transcript[1],
+              case let .tool(tool) = transcript[2],
+              case let .notice(notice) = transcript[3] else {
+            return XCTFail("Unexpected restored transcript shape")
+        }
+        XCTAssertEqual(prompt.text, "add a login page")
+        XCTAssertEqual(prompt.provider, .claude)
+        XCTAssertEqual(prompt.approval, .auto)
+        XCTAssertEqual(message.text, "Starting with the form.")
+        XCTAssertEqual(message.provider, .claude)
+        XCTAssertEqual(tool.name, "Edit")
+        XCTAssertEqual(tool.detail, "Sources/App/Login.swift")
+        XCTAssertEqual(notice.text, "The agent exited with status 1.")
+        XCTAssertTrue(notice.isError)
+        XCTAssertEqual(restored.selected?.agent.provider, .claude)
+        XCTAssertEqual(restored.selected?.agent.approval, .auto)
+    }
+
+    @MainActor
+    private final class StoreRunnerSpy {
+        private(set) var cancelCount = 0
+
+        func makeRunner() -> AgentRunProcess {
+            let runner = HangingRunProcess()
+            runner.onCancel = { [weak self] in self?.cancelCount += 1 }
+            return runner
+        }
+    }
+
+    @MainActor
+    private final class HangingRunProcess: AgentRunProcess {
+        var onEvent: ((AgentStreamEvent) -> Void)?
+        var onCompletion: ((AgentRunOutcome) -> Void)?
+        var onCancel: (() -> Void)?
+
+        func launch() -> Bool { true }
+
+        func cancel() {
+            onCancel?()
+        }
     }
 
     func testRestoredThreadKeepsItsTerminalScrollback() async throws {
