@@ -159,10 +159,16 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
 
         if state == .idle {
             panel.styleMask = [.borderless, .nonactivatingPanel]
+            panel.becomesKeyOnlyIfNeeded = true
             panel.level = idleLevel ?? Self.desktopCompanionLevel
             panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
         } else {
             panel.styleMask = [.borderless]
+            // The workspace must behave like a regular app window: a borderless
+            // panel with becomesKeyOnlyIfNeeded never becomes key from clicks, so
+            // once another app is active every click, focus change, and cursor
+            // update in the workspace is dead.
+            panel.becomesKeyOnlyIfNeeded = false
             panel.level = .normal
             panel.collectionBehavior = [.moveToActiveSpace]
         }
@@ -234,6 +240,13 @@ final class MikuPanel: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        // A borderless panel does not activate its app on click. When another
+        // app is frontmost, re-activate on the first click into the presented
+        // workspace so buttons, focus, and cursor tracking come back to life.
+        if isTerminalPresented, event.type == .leftMouseDown, !NSApp.isActive {
+            NSApp.activate(ignoringOtherApps: true)
+            makeKeyAndOrderFront(nil)
+        }
         super.sendEvent(event)
         guard event.type == .leftMouseUp, !isTerminalPresented else { return }
         onIdleEntryClick?(event.locationInWindow)

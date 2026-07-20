@@ -152,7 +152,7 @@ struct AgentWorkspaceView: View {
             } else {
                 HStack(alignment: .bottom, spacing: 12) {
                     selectorRow
-                        .frame(width: 182, alignment: .leading)
+                        .fixedSize()
                     promptRow
                 }
             }
