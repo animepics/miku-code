@@ -20,8 +20,8 @@ enum AgentProvider: String, CaseIterable, Identifiable {
 
     var tint: Color {
         switch self {
-        case .codex: Color(red: 0.720, green: 0.780, blue: 0.860)
-        case .claude: Color(red: 1.000, green: 0.590, blue: 0.300)
+        case .codex: Color(red: 0.880, green: 0.905, blue: 0.930)
+        case .claude: Color(red: 0.851, green: 0.467, blue: 0.341)
         case .pi: Color(red: 0.740, green: 0.520, blue: 1.000)
         case .openCode: Color(red: 0.400, green: 0.880, blue: 0.650)
         }

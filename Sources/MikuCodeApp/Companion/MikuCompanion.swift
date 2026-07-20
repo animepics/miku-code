@@ -115,9 +115,12 @@ struct MikuCompanion: View {
             .scaleEffect(looksAtUser ? 1.035 : 1, anchor: .bottom)
             .saturation(scale == .idle ? 0.98 : 1)
             .brightness(looksAtUser ? 0.025 : 0)
+            // Idle keeps a soft teal glow; the active rail sits on a fully
+            // transparent window region where a wide low-alpha glow quantizes
+            // into visible concentric bands, so it draws with no shadow.
             .shadow(
-                color: MikuVisualTokens.mikuTeal.opacity(scale == .idle ? 0.14 : 0.10),
-                radius: scale == .idle ? 12 : 18
+                color: MikuVisualTokens.mikuTeal.opacity(scale == .idle ? 0.14 : 0),
+                radius: scale == .idle ? 12 : 0
             )
             .animation(
                 .easeInOut(duration: 0.18),

@@ -2,13 +2,11 @@ import SwiftUI
 
 @MainActor
 struct AgentWorkspaceView: View {
+    @ObservedObject var sessionStore: WorkspaceSessionStore
     @ObservedObject var terminalSession: TerminalSessionModel
     @ObservedObject var workspace: AgentWorkspaceModel
     let terminalFocusRequestID: Int
     let onTerminalFocus: () -> Void
-    let onClose: () -> Void
-    let onResize: (TerminalBubbleResizeEdge, CGSize) -> Void
-    let onResizeEnded: () -> Void
     let rendererPolicy: TerminalRendererPolicy
     @FocusState private var isPromptFocused: Bool
     @State private var isRimBreathing = false
@@ -16,23 +14,22 @@ struct AgentWorkspaceView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            VStack(spacing: 0) {
-                header
-                conversation
-                composer(compact: proxy.size.width < AgentWorkspaceLayout.compactComposerWidth)
-                if workspace.isTerminalPresented {
-                    embeddedTerminal(height: AgentWorkspaceLayout.terminalHeight(for: proxy.size.height))
+            HStack(spacing: 0) {
+                SessionSidebar(store: sessionStore)
+                VStack(spacing: 0) {
+                    header
+                    conversation
+                    composer
+                    if workspace.isTerminalPresented {
+                        embeddedTerminal(height: AgentWorkspaceLayout.terminalHeight(for: proxy.size.height))
+                    }
                 }
             }
             .background(AgentWorkspacePalette.surfaceGradient)
             .clipShape(SpeechBubbleShape())
             .overlay { SpeechBubbleShape().stroke(AgentWorkspacePalette.rimGradient, lineWidth: 1) }
             .overlay(alignment: .top) { animatedRim }
-            .overlay {
-                TerminalResizeHandles(onResize: onResize, onResizeEnded: onResizeEnded)
-            }
             .shadow(color: .black.opacity(0.30), radius: 20, x: 0, y: 10)
-            .shadow(color: AgentWorkspacePalette.cyan.opacity(0.10), radius: 32, x: 0, y: 0)
         }
         .onAppear {
             isPromptFocused = true
@@ -67,12 +64,6 @@ struct AgentWorkspaceView: View {
                     isPromptFocused = true
                 }
             }
-            HeaderIconButton(
-                symbol: "xmark",
-                label: "Return Miku to desktop",
-                tint: AgentWorkspacePalette.muted,
-                action: onClose
-            )
         }
         .padding(.leading, 18)
         .padding(.trailing, 18 + AgentWorkspaceLayout.bubbleTailInset)
@@ -108,7 +99,7 @@ struct AgentWorkspaceView: View {
             VStack(alignment: .leading, spacing: 14) {
                 if workspace.submittedPrompts.isEmpty, workspace.pendingPrompt == nil {
                     WorkspaceWelcome()
-                        .padding(.top, 42)
+                        .padding(.top, 96)
                 } else {
                     ForEach(Array(workspace.submittedPrompts.enumerated()), id: \.element.id) { index, prompt in
                         let isCurrentRun = index == workspace.submittedPrompts.count - 1
@@ -136,96 +127,117 @@ struct AgentWorkspaceView: View {
                         .foregroundStyle(AgentWorkspacePalette.error)
                 }
             }
-            .frame(maxWidth: 680, alignment: .leading)
+            .frame(maxWidth: AgentWorkspaceLayout.contentColumnWidth, alignment: .leading)
             .padding(.horizontal, 28)
             .padding(.bottom, 26)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+            // Center the conversation column so it lines up with the composer.
+            .frame(maxWidth: .infinity, alignment: .top)
         }
         .frame(maxHeight: .infinity)
     }
 
-    private func composer(compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if compact {
-                selectorRow
-                promptRow
-            } else {
-                HStack(alignment: .bottom, spacing: 12) {
-                    selectorRow
-                        .fixedSize()
-                    promptRow
+    /// Codex-Desktop-style composer: one elevated bright input card holding the
+    /// multi-line prompt on top and, on a single row beneath it, the provider
+    /// and approval selectors on the left with a circular send on the right.
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            TextField("Describe what to build…", text: $workspace.prompt, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.system(size: 14.5, weight: .regular))
+                .foregroundStyle(.white)
+                .focused($isPromptFocused)
+                .lineLimit(3...10)
+                .onSubmit(submit)
+                .frame(minHeight: 64, alignment: .topLeading)
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+
+            HStack(spacing: 8) {
+                selectorMenu(
+                    options: AgentProvider.allCases,
+                    selection: workspace.provider,
+                    label: "Agent",
+                    select: { workspace.provider = $0 }
+                ) { option in
+                    AgentChoicePill(title: option.title, tint: option.tint) {
+                        ProviderMark(provider: option, size: 13)
+                    }
                 }
+                selectorMenu(
+                    options: AgentApproval.allCases,
+                    selection: workspace.approval,
+                    label: "Approval",
+                    select: { workspace.approval = $0 }
+                ) { option in
+                    AgentChoicePill(title: option.title, tint: option.tint) {
+                        Image(systemName: option.symbol)
+                            .font(.system(size: 10, weight: .bold))
+                    }
+                }
+                Spacer(minLength: 8)
+                WorkspaceSendButton(enabled: canSubmit, action: submit)
             }
+            .padding(.horizontal, 10)
+            .padding(.top, 8)
+            .padding(.bottom, 10)
         }
-        .padding(14)
-        .background(AgentWorkspacePalette.composerGradient)
+        .background(AgentWorkspacePalette.inputCardGradient)
         .clipShape(RoundedRectangle(cornerRadius: AgentWorkspacePalette.surfaceRadius))
         .overlay {
             RoundedRectangle(cornerRadius: AgentWorkspacePalette.surfaceRadius)
-                .stroke(AgentWorkspacePalette.composerRim, lineWidth: 1)
+                .stroke(
+                    isPromptFocused
+                        ? AgentWorkspacePalette.cyan.opacity(0.42)
+                        : AgentWorkspacePalette.inputCardRim,
+                    lineWidth: 1
+                )
         }
         .overlay { TopHighlight(cornerRadius: AgentWorkspacePalette.surfaceRadius) }
-        .shadow(color: .black.opacity(0.22), radius: 12, x: 0, y: 5)
+        .shadow(color: .black.opacity(0.26), radius: 14, x: 0, y: 6)
+        .frame(maxWidth: AgentWorkspaceLayout.contentColumnWidth)
+        // Center the card on the same axis as the conversation column.
+        .frame(maxWidth: .infinity)
         .padding(.leading, 18)
         .padding(.trailing, 18 + AgentWorkspaceLayout.bubbleTailInset)
-        .padding(.vertical, 14)
-        .background(AgentWorkspacePalette.headerGradient)
-        .overlay(alignment: .top) {
-            EdgeFade(edge: .top)
-        }
+        .padding(.top, 6)
+        .padding(.bottom, 16)
         .disabled(!workspace.isComposerInteractionEnabled)
+        .animation(.easeOut(duration: 0.15), value: isPromptFocused)
     }
 
-    private var selectorRow: some View {
-        HStack(spacing: 8) {
-            Menu {
-                ForEach(AgentProvider.allCases) { option in
-                    Button(option.title) { workspace.provider = option }
+    private func selectorMenu<Option: Identifiable & Equatable, Chip: View>(
+        options: [Option],
+        selection: Option,
+        label: String,
+        select: @escaping (Option) -> Void,
+        chip: (Option) -> Chip
+    ) -> some View where Option: RawRepresentable, Option.RawValue == String {
+        Menu {
+            ForEach(options) { option in
+                Button {
+                    select(option)
+                } label: {
+                    if option == selection {
+                        Label(title(for: option), systemImage: "checkmark")
+                    } else {
+                        Text(title(for: option))
+                    }
                 }
-            } label: {
-                AgentChoicePill(
-                    title: workspace.provider.title,
-                    tint: workspace.provider.tint,
-                    symbol: workspace.provider.symbol
-                )
             }
-            .menuStyle(.borderlessButton)
-
-            Menu {
-                ForEach(AgentApproval.allCases) { option in
-                    Button(option.title) { workspace.approval = option }
-                }
-            } label: {
-                AgentChoicePill(
-                    title: workspace.approval.title,
-                    tint: workspace.approval.tint,
-                    symbol: workspace.approval.symbol
-                )
-            }
-            .menuStyle(.borderlessButton)
+        } label: {
+            chip(selection)
         }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel(label)
     }
 
-    private var promptRow: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            TextField("Describe what to build…", text: $workspace.prompt, axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(.system(size: 14, weight: .regular))
-                .foregroundStyle(.white)
-                .focused($isPromptFocused)
-                .lineLimit(1...5)
-                .onSubmit(submit)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(AgentWorkspacePalette.input)
-                .overlay {
-                    RoundedRectangle(cornerRadius: AgentWorkspacePalette.controlRadius)
-                        .stroke(Color.black.opacity(0.22), lineWidth: 1)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: AgentWorkspacePalette.controlRadius))
-
-            WorkspaceSendButton(enabled: canSubmit, action: submit)
-        }
+    private func title(for option: some Any) -> String {
+        if let provider = option as? AgentProvider { return provider.title }
+        if let approval = option as? AgentApproval { return approval.title }
+        return ""
     }
 
     private func embeddedTerminal(height: CGFloat) -> some View {
@@ -266,7 +278,12 @@ struct AgentWorkspaceView: View {
 
 private enum AgentWorkspaceLayout {
     static let headerHeight: CGFloat = 52
-    static let compactComposerWidth: CGFloat = 620
+    // Sessions sidebar column on the bubble's leading edge; the native traffic
+    // lights overlay its top, so its content starts below them.
+    static let sidebarWidth: CGFloat = 212
+    static let sidebarTopInset: CGFloat = 48
+    // Conversation and composer share one centered column.
+    static let contentColumnWidth: CGFloat = 720
     // The speech-bubble tail occupies the trailing edge of the workspace frame
     // (SpeechBubbleShape insets the bubble body by up to 40pt); content must not
     // lay out into that clipped zone.
@@ -279,18 +296,170 @@ private enum AgentWorkspaceLayout {
 
 private struct WorkspaceWelcome: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(spacing: 16) {
             MikuCodeLogo(compact: false)
-            Text("A local workspace for focused coding sessions.")
-                .font(.system(size: 15, weight: .medium))
-                .tracking(0.1)
-                .foregroundStyle(AgentWorkspacePalette.muted)
-            Text("Choose an agent, set its approval mode, then describe the work.")
-                .font(.system(size: 12, weight: .medium))
-                .tracking(0.15)
-                .foregroundStyle(AgentWorkspacePalette.subtle)
+            VStack(spacing: 8) {
+                Text("A local workspace for focused coding sessions.")
+                    .font(.system(size: 15, weight: .medium))
+                    .tracking(0.1)
+                    .foregroundStyle(AgentWorkspacePalette.muted)
+                Text("Choose an agent, set its approval mode, then describe the work.")
+                    .font(.system(size: 12, weight: .medium))
+                    .tracking(0.15)
+                    .foregroundStyle(AgentWorkspacePalette.subtle)
+            }
+            .multilineTextAlignment(.center)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .center)
+    }
+}
+
+private struct SessionSidebar: View {
+    @ObservedObject var store: WorkspaceSessionStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("SESSIONS")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .tracking(1.1)
+                    .foregroundStyle(AgentWorkspacePalette.subtle)
+                Spacer()
+                HeaderIconButton(
+                    symbol: "plus",
+                    label: "New session",
+                    tint: AgentWorkspacePalette.muted
+                ) {
+                    store.createSession()
+                }
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, 10)
+            .padding(.top, AgentWorkspaceLayout.sidebarTopInset)
+            .padding(.bottom, 6)
+
+            ScrollView {
+                VStack(spacing: 2) {
+                    ForEach(store.sessions) { entry in
+                        SessionRow(
+                            agent: entry.agent,
+                            entry: entry,
+                            isSelected: entry.id == store.selectedID
+                        ) {
+                            store.select(entry.id)
+                        }
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 12)
+            }
+        }
+        .frame(width: AgentWorkspaceLayout.sidebarWidth)
+        .frame(maxHeight: .infinity)
+        .background(AgentWorkspacePalette.sidebarGradient)
+        .overlay(alignment: .trailing) {
+            LinearGradient(
+                colors: [.clear, Color.black.opacity(0.20)],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .frame(width: 10)
+            .allowsHitTesting(false)
+        }
+        .accessibilityLabel("Sessions")
+    }
+}
+
+private struct SessionRow: View {
+    @ObservedObject var agent: AgentWorkspaceModel
+    let entry: WorkspaceSessionEntry
+    let isSelected: Bool
+    let select: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: select) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(entry.title)
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? .white : AgentWorkspacePalette.muted)
+                    .lineLimit(1)
+                Text(entry.createdAt.formatted(date: .omitted, time: .shortened))
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(AgentWorkspacePalette.subtle)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+        }
+        .buttonStyle(.plain)
+        .background(
+            isSelected
+                ? AgentWorkspacePalette.controlHover
+                : (isHovered ? AgentWorkspacePalette.control : .clear)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: AgentWorkspacePalette.controlRadius))
+        .onHover { isHovered = $0 }
+        .animation(.easeOut(duration: 0.12), value: isHovered)
+        .accessibilityLabel("Session \(entry.title)")
+    }
+}
+
+/// Vector provider marks approximating the agents' official logos: Claude is a
+/// coral radial starburst, Codex a monochrome pinwheel knot. Drawn in SwiftUI so
+/// no bundled bitmap is needed.
+struct ProviderMark: View {
+    let provider: AgentProvider
+    var size: CGFloat = 14
+
+    var body: some View {
+        switch provider {
+        case .claude:
+            RadialBurstMark(rays: 9, size: size)
+                .foregroundStyle(provider.tint)
+        case .codex:
+            PinwheelKnotMark(size: size)
+                .foregroundStyle(provider.tint)
+        case .pi, .openCode:
+            Image(systemName: provider.symbol)
+                .font(.system(size: size * 0.72, weight: .bold))
+                .foregroundStyle(provider.tint)
+        }
+    }
+}
+
+struct RadialBurstMark: View {
+    let rays: Int
+    let size: CGFloat
+
+    var body: some View {
+        ZStack {
+            ForEach(0 ..< rays, id: \.self) { index in
+                Capsule()
+                    .frame(width: size * 0.14, height: size * 0.46)
+                    .offset(y: -size * 0.26)
+                    .rotationEffect(.degrees(Double(index) / Double(rays) * 360))
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+struct PinwheelKnotMark: View {
+    let size: CGFloat
+
+    var body: some View {
+        ZStack {
+            ForEach(0 ..< 6, id: \.self) { index in
+                RoundedRectangle(cornerRadius: size * 0.09)
+                    .frame(width: size * 0.16, height: size * 0.56)
+                    .offset(x: size * 0.10, y: -size * 0.18)
+                    .rotationEffect(.degrees(Double(index) * 60))
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
 }
 
@@ -421,35 +590,36 @@ private struct AgentTag: View {
     }
 }
 
-private struct AgentChoicePill: View {
+private struct AgentChoicePill<Icon: View>: View {
     let title: String
     let tint: Color
-    let symbol: String
+    @ViewBuilder let icon: () -> Icon
     @State private var isHovered = false
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: symbol)
-                .font(.system(size: 9, weight: .bold))
+            icon()
             Text(title)
             Image(systemName: "chevron.down")
                 .font(.system(size: 8, weight: .bold))
                 .foregroundStyle(AgentWorkspacePalette.subtle)
         }
-        .font(.system(size: 11, weight: .semibold))
+        .font(.system(size: 12, weight: .semibold))
         .foregroundStyle(tint)
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 11)
         .frame(height: 30)
-        .background(tint.opacity(isHovered ? 0.20 : 0.12))
-        .overlay { Capsule().stroke(tint.opacity(isHovered ? 0.36 : 0.18), lineWidth: 1) }
+        .background(Color.white.opacity(isHovered ? 0.13 : 0.08))
+        .overlay { Capsule().stroke(Color.white.opacity(isHovered ? 0.22 : 0.13), lineWidth: 1) }
         .clipShape(Capsule())
+        .contentShape(Capsule())
         .animation(.easeOut(duration: 0.14), value: isHovered)
         .onHover { isHovered = $0 }
     }
 }
 
-/// Confident primary action: a two-stop teal fill with hover/pressed feedback
-/// and a dimmed-but-legible disabled state (never fully invisible).
+/// Codex-Desktop-style primary action: a circular teal arrow-up living inside
+/// the composer card, with hover/pressed feedback and a dimmed-but-visible
+/// disabled state.
 private struct WorkspaceSendButton: View {
     let enabled: Bool
     let action: () -> Void
@@ -457,12 +627,9 @@ private struct WorkspaceSendButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                Text("Send")
-                Image(systemName: "arrow.up")
-            }
-            .font(.system(size: 12, weight: .bold))
-            .frame(minWidth: 74, minHeight: 40)
+            Image(systemName: "arrow.up")
+                .font(.system(size: 14, weight: .bold))
+                .frame(width: 34, height: 34)
         }
         .buttonStyle(WorkspaceSendButtonStyle(enabled: enabled, isHovered: isHovered))
         .disabled(!enabled)
@@ -485,22 +652,21 @@ private struct WorkspaceSendButtonStyle: ButtonStyle {
                     AgentWorkspacePalette.control
                 }
             }
+            .clipShape(Circle())
             .overlay {
-                RoundedRectangle(cornerRadius: AgentWorkspacePalette.controlRadius)
-                    .stroke(
-                        enabled ? Color.white.opacity(isHovered ? 0.32 : 0.16) : AgentWorkspacePalette.hairline,
-                        lineWidth: 1
-                    )
+                Circle().stroke(
+                    enabled ? Color.white.opacity(isHovered ? 0.32 : 0.16) : AgentWorkspacePalette.hairline,
+                    lineWidth: 1
+                )
             }
-            .clipShape(RoundedRectangle(cornerRadius: AgentWorkspacePalette.controlRadius))
             .shadow(
-                color: enabled ? AgentWorkspacePalette.cyan.opacity(isHovered ? 0.32 : 0.18) : .clear,
-                radius: isHovered ? 12 : 7,
+                color: enabled ? AgentWorkspacePalette.cyan.opacity(isHovered ? 0.30 : 0.16) : .clear,
+                radius: isHovered ? 10 : 6,
                 x: 0,
-                y: 3
+                y: 2
             )
             .opacity(enabled ? (configuration.isPressed ? 0.82 : 1) : 0.55)
-            .scaleEffect(configuration.isPressed ? 0.97 : (isHovered ? 1.015 : 1))
+            .scaleEffect(configuration.isPressed ? 0.94 : (isHovered ? 1.04 : 1))
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
             .animation(.easeOut(duration: 0.16), value: isHovered)
     }
@@ -566,6 +732,17 @@ private enum AgentWorkspacePalette {
     private static let composerTop = Color(red: 0.074, green: 0.132, blue: 0.198)
     private static let composerBottom = Color(red: 0.042, green: 0.086, blue: 0.138)
     static let composerGradient = LinearGradient(colors: [composerTop, composerBottom], startPoint: .top, endPoint: .bottom)
+
+    // The composer input card is deliberately the brightest surface in the
+    // workspace so the prompt area reads as the primary focus.
+    private static let inputCardTop = Color(red: 0.128, green: 0.196, blue: 0.276)
+    private static let inputCardBottom = Color(red: 0.088, green: 0.148, blue: 0.218)
+    static let inputCardGradient = LinearGradient(colors: [inputCardTop, inputCardBottom], startPoint: .top, endPoint: .bottom)
+    static let inputCardRim = Color.white.opacity(0.16)
+
+    private static let sidebarTop = Color(red: 0.030, green: 0.056, blue: 0.088)
+    private static let sidebarBottom = Color(red: 0.012, green: 0.026, blue: 0.046)
+    static let sidebarGradient = LinearGradient(colors: [sidebarTop, sidebarBottom], startPoint: .top, endPoint: .bottom)
 
     static let input = Color(red: 0.018, green: 0.046, blue: 0.080)
     static let terminal = Color(red: 0.012, green: 0.028, blue: 0.050)

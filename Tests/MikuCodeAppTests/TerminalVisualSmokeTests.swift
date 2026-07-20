@@ -47,15 +47,10 @@ final class TerminalVisualSmokeTests: XCTestCase {
         }
     }
 
-    func testResizedTerminalBubbleRendersWithinBounds() throws {
-        let displaySize = CGSize(width: 1_440, height: 900)
-        let defaultFrame = PresentationLayout.metrics(in: displaySize).terminalFrame
-        let frame = TerminalBubbleLayout.resized(
-            defaultFrame,
-            by: CGSize(width: 160, height: 120),
-            edge: .bottomRight,
-            within: TerminalBubbleLayout.resizeBounds(in: displaySize)
-        )
+    func testResizedWorkspaceWindowRendersAdaptedBubble() throws {
+        // Native window resizing replaced the in-bubble drag handles: the
+        // workspace layout must adapt to whatever size the window takes.
+        let windowSize = CGSize(width: 1_000, height: 640)
         let session = TerminalSessionModel(
             persistence: TerminalSessionPersistence(url: nil),
             shell: "/bin/sh"
@@ -65,17 +60,13 @@ final class TerminalVisualSmokeTests: XCTestCase {
         _ = presentation.finishOpening()
         defer { session.stop() }
         let bitmap = try render(
-            root(
-                presentation: presentation,
-                session: session,
-                terminalFrameOverride: frame
-            ),
-            size: displaySize
+            workspaceRoot(presentation: presentation, session: session),
+            size: windowSize
         )
 
-        XCTAssertEqual(bitmap.pixelsWide, Int(displaySize.width))
-        XCTAssertEqual(bitmap.pixelsHigh, Int(displaySize.height))
-        XCTAssertGreaterThan(nontransparentSampleRatio(in: bitmap), 0.90)
+        XCTAssertEqual(bitmap.pixelsWide, Int(windowSize.width))
+        XCTAssertEqual(bitmap.pixelsHigh, Int(windowSize.height))
+        XCTAssertGreaterThan(nontransparentSampleRatio(in: bitmap), 0.70)
 
         if let captureDirectory = ProcessInfo.processInfo.environment["MIKUCODE_CAPTURE_DIR"] {
             let directory = URL(fileURLWithPath: captureDirectory, isDirectory: true)
@@ -117,7 +108,7 @@ final class TerminalVisualSmokeTests: XCTestCase {
         )
         let presentation = AppPresentationStore(terminalLifecycle: session)
         let idleBitmap = try render(
-            root(presentation: presentation, session: session),
+            idleRoot(presentation: presentation),
             size: size
         )
 
@@ -134,11 +125,13 @@ final class TerminalVisualSmokeTests: XCTestCase {
             session.snapshot.plainText.contains(terminalMessage)
         }
         let terminalBitmap = try render(
-            root(presentation: presentation, session: session),
+            workspaceRoot(presentation: presentation, session: session),
             size: size
         )
 
-        XCTAssertGreaterThan(nontransparentSampleRatio(in: terminalBitmap), 0.90)
+        // The bubble fills the window except the transparent Miku rail
+        // (~22% of the width), so most — but not all — samples are opaque.
+        XCTAssertGreaterThan(nontransparentSampleRatio(in: terminalBitmap), 0.70)
         XCTAssertTrue(session.snapshot.plainText.contains(terminalMessage))
 
         if let captureDirectory = ProcessInfo.processInfo.environment["MIKUCODE_CAPTURE_DIR"] {
@@ -156,19 +149,20 @@ final class TerminalVisualSmokeTests: XCTestCase {
         }
     }
 
-    private func root(
+    private func idleRoot(presentation: AppPresentationStore) -> some View {
+        MikuRootView(presentation: presentation, onOpen: { })
+    }
+
+    private func workspaceRoot(
         presentation: AppPresentationStore,
-        session: TerminalSessionModel,
-        terminalFrameOverride: CGRect? = nil
+        session: TerminalSessionModel
     ) -> some View {
-        MikuRootView(
+        WorkspaceRootView(
             presentation: presentation,
-            terminalSession: session,
-            onOpen: { },
+            sessionStore: WorkspaceSessionStore(initialTerminal: session),
             onOpeningComplete: { },
             onClose: { },
             onClosingComplete: { },
-            terminalFrameOverride: terminalFrameOverride,
             terminalRendererPolicy: .appKitFallback
         )
     }

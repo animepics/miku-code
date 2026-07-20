@@ -71,76 +71,23 @@ final class MikuApplicationDelegate: NSObject, NSApplicationDelegate {
 @MainActor
 struct MikuRootView: View {
     @ObservedObject var presentation: AppPresentationStore
-    @ObservedObject var terminalSession: TerminalSessionModel
-    @ObservedObject var agentWorkspace: AgentWorkspaceModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var resizedTerminalFrame: CGRect?
-    @State private var resizeOrigin: CGRect?
-    @State private var isActiveMikuHovering = false
 
     let onOpen: () -> Void
-    let onOpeningComplete: () -> Void
-    let onClose: () -> Void
-    let onClosingComplete: () -> Void
-    var terminalFrameOverride: CGRect? = nil
-    var terminalRendererPolicy: TerminalRendererPolicy = .automatic
-
-    init(
-        presentation: AppPresentationStore,
-        terminalSession: TerminalSessionModel,
-        agentWorkspace: AgentWorkspaceModel = AgentWorkspaceModel(),
-        onOpen: @escaping () -> Void,
-        onOpeningComplete: @escaping () -> Void,
-        onClose: @escaping () -> Void,
-        onClosingComplete: @escaping () -> Void,
-        terminalFrameOverride: CGRect? = nil,
-        terminalRendererPolicy: TerminalRendererPolicy = .automatic
-    ) {
-        self.presentation = presentation
-        self.terminalSession = terminalSession
-        self.agentWorkspace = agentWorkspace
-        self.onOpen = onOpen
-        self.onOpeningComplete = onOpeningComplete
-        self.onClose = onClose
-        self.onClosingComplete = onClosingComplete
-        self.terminalFrameOverride = terminalFrameOverride
-        self.terminalRendererPolicy = terminalRendererPolicy
-    }
 
     var body: some View {
         GeometryReader { geometry in
             let metrics = PresentationLayout.metrics(in: geometry.size)
-            let terminalFrame = resizedTerminalFrame ?? terminalFrameOverride ?? metrics.terminalFrame
             ZStack(alignment: .topLeading) {
                 if presentation.state == .idle {
                     idleEntry(frame: metrics.idleEntryFrame)
                         .transition(reduceMotion ? .identity : .opacity)
-                } else {
-                    activeSurface(
-                        terminalFrame: terminalFrame,
-                        displaySize: geometry.size
-                    )
-                        .opacity(presentation.state == .closing ? 0 : 1)
-                        .scaleEffect(
-                            presentation.state == .closing ? 0.985 : 1,
-                            anchor: .bottomTrailing
-                        )
-                        .transition(
-                            reduceMotion
-                                ? .identity
-                                : .opacity.combined(
-                                    with: .scale(scale: 0.965, anchor: .bottomTrailing)
-                                )
-                        )
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
             .animation(stateAnimation, value: presentation.state)
         }
         .background(Color.clear)
-        .task(id: presentation.state) {
-            await finishTransientState(presentation.state)
-        }
     }
 
     private func idleEntry(frame: CGRect) -> some View {
@@ -149,85 +96,8 @@ struct MikuRootView: View {
             .position(x: frame.midX, y: frame.midY)
     }
 
-    private func activeSurface(terminalFrame: CGRect, displaySize: CGSize) -> some View {
-        let mikuFrame = PresentationLayout.mikuFrame(for: terminalFrame, in: displaySize)
-        return ZStack(alignment: .topLeading) {
-            MikuVisualTokens.activeVeil
-                .accessibilityHidden(true)
-            AgentWorkspaceView(
-                terminalSession: terminalSession,
-                workspace: agentWorkspace,
-                terminalFocusRequestID: presentation.focusRequestID,
-                onTerminalFocus: presentation.requestTerminalFocus,
-                onClose: onClose,
-                onResize: { edge, translation in
-                    resizeTerminal(edge: edge, translation: translation, displaySize: displaySize)
-                },
-                onResizeEnded: { resizeOrigin = nil },
-                rendererPolicy: terminalRendererPolicy
-            )
-            .frame(width: terminalFrame.width, height: terminalFrame.height)
-            .position(x: terminalFrame.midX, y: terminalFrame.midY)
-            Button(action: onClose) {
-                ActiveMikuCloseTarget(isHovering: isActiveMikuHovering)
-            }
-            .buttonStyle(.plain)
-                .frame(width: mikuFrame.width, height: mikuFrame.height)
-                .position(x: mikuFrame.midX, y: mikuFrame.midY)
-                .contentShape(Rectangle())
-                .onHover { hovering in
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: MikuVisualTokens.pressDuration)) {
-                        isActiveMikuHovering = hovering
-                    }
-                }
-                .accessibilityLabel("Return Miku to desktop")
-                .accessibilityHint("Click the focused Miku to close the terminal")
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("MikuCode terminal")
-    }
-
-    private func resizeTerminal(
-        edge: TerminalBubbleResizeEdge,
-        translation: CGSize,
-        displaySize: CGSize
-    ) {
-        let origin = resizeOrigin ?? resizedTerminalFrame ?? PresentationLayout.metrics(in: displaySize).terminalFrame
-        if resizeOrigin == nil {
-            resizeOrigin = origin
-        }
-        resizedTerminalFrame = TerminalBubbleLayout.resized(
-            origin,
-            by: translation,
-            edge: edge,
-            within: TerminalBubbleLayout.resizeBounds(in: displaySize)
-        )
-    }
-
     private var stateAnimation: Animation? {
-        guard !reduceMotion else { return nil }
-        return presentation.state == .closing
-            ? .easeIn(duration: MikuVisualTokens.closingDuration)
-            : .easeOut(duration: MikuVisualTokens.openingDuration)
-    }
-
-    private func finishTransientState(_ state: PresentationState) async {
-        switch state {
-        case .opening:
-            if !reduceMotion {
-                try? await Task.sleep(for: .seconds(MikuVisualTokens.openingDuration))
-            }
-            guard !Task.isCancelled else { return }
-            onOpeningComplete()
-        case .closing:
-            if !reduceMotion {
-                try? await Task.sleep(for: .seconds(MikuVisualTokens.closingDuration))
-            }
-            guard !Task.isCancelled else { return }
-            onClosingComplete()
-        case .idle, .terminal:
-            break
-        }
+        reduceMotion ? nil : .easeOut(duration: MikuVisualTokens.openingDuration)
     }
 }
 

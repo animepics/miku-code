@@ -1,0 +1,13 @@
+# Handoff: composer redesign + sessions sidebar (user batch 2026-07-20)
+
+User requirements (verbatim intent):
+1. Codex/Accept 드롭다운이 안 눌림 — replace the deprecated `.menuStyle(.borderlessButton)` Menu pills with a working control (Menu{...}.menuStyle(.button).buttonStyle(.plain) or Button+popover). Must be clickable.
+2. Composer must mimic **Codex Desktop**: one large elevated input CARD — brighter than now (user: 너무 어둡고 작고 세로로 짧음), taller (multi-line, ~3-line min height), with the **Send button INSIDE the card** (circular arrow-up, bottom-right) and the provider/approval selectors INSIDE the card bottom-left, vertically aligned with Send on one row under the text area.
+3. Alignment: selectors 위로 올려 프롬프트와 정렬·배열 맞추기; MIKU CODE welcome texts 가운데 정렬 (center the empty-state block horizontally; conversation column centered).
+4. Provider icons: 공식 아이콘 느낌 — draw vector marks: Claude = Anthropic-style coral starburst/asterisk mark (#D97757 family), Codex = OpenAI-style knot approximation (or clean monochrome hexagonal loop) — tasteful, no bitmap downloads.
+5. Sessions sidebar like codex-desktop threads: left sidebar inside the bubble — list of sessions (title from first prompt or "New session" + relative time), "+" to create, selection switches BOTH the agent transcript and the terminal session. TerminalWorkspaceModel already manages multiple terminal sessions (Cmd-T tabs); key AgentWorkspaceModel per session id. MVP is fine: create/select/switch; no delete/rename required this round.
+6. Traffic lights must sit INSIDE the bubble header (말풍선 기준) — currently in a strip above the bubble; make the bubble content extend under the titlebar (fullSizeContentView) so the native buttons overlay the bubble header row; header leading inset stays 76pt.
+7. Fix visual artifacts seen in runtime screenshot ws-now.png (scratchpad): (a) active Miku art has ugly concentric cyan glow rings — find the source (active-scale art variant/shadow/hover art) and clean it; (b) stray white filled circle floating at top-right of the Miku rail (likely the hover close marker rendering without hover or missing xmark) — fix.
+
+Verification constraints: NO synthetic clicks/mouse events (user is actively using the machine — a probe click landed in their Discord). Verify via build + tests + passive `screencapture -x -l <windowID>` of the live window only. Interactive verification is done by the user.
+State: standard-window architecture from team-plan-standard-window.md is live; stale-event close guard in MikuPanelCoordinator.requestCloseFromMikuTarget; typing works. Build/tests baseline: 172/172 green + uncommitted working tree changes (close guard, contentShape removal, probe removal).
