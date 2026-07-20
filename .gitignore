@@ -21,3 +21,6 @@ coverage.profdata
 coverage.json
 test-results/
 tmp/
+
+# OMC operational state (local only)
+.omc/

@@ -1,7 +1,0 @@
-{
-  "tool_name": "Bash",
-  "tool_input_preview": "{\"command\":\"sed -n '100,150p' Sources/MikuCodeApp/Companion/WorkspaceWindow.swift; echo ===TESTS===; sed -n '1,80p' Tests/MikuCodeAppTests/WorkspaceSessionStoreTests.swift\",\"description\":\"Read root vi...",
-  "error": "Exit code 1\n                            reduceMotion\n                                ? .identity\n                                : .opacity.combined(\n                                    with: .scale(scale: 0.965, anchor: .bottomTrailing)\n                                )\n                        )\n                }\n            }\n            .frame(width: geometry.size.width, height: geometry.size.height)\n            .animation(stateAnimation, value: presentation.state)\n        }\n        .backgrou...",
-  "timestamp": "2026-07-20T06:30:22.659Z",
-  "retry_count": 1
-}
