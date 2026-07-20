@@ -235,6 +235,27 @@ enum DisplayFrameSelector {
     }
 }
 
+/// Decides where the reused workspace window must be placed before each
+/// presentation. The window is created once, but the idle Miku panel can move
+/// to another display between opens (screen-parameter changes rebind it to the
+/// display under the pointer) — without this, the workspace reopens on
+/// whichever display it was first created on.
+enum WorkspaceDisplayPlacement {
+    /// Returns the frame the window should adopt, or nil to keep its current
+    /// frame (same display — preserves the user's manual size/position — or
+    /// mid-full-screen, where reframing fights the system transition).
+    static func frameForPresentation(
+        windowScreenFrame: CGRect?,
+        targetScreenFrame: CGRect,
+        targetVisibleFrame: CGRect,
+        isFullScreen: Bool
+    ) -> CGRect? {
+        guard !isFullScreen else { return nil }
+        guard windowScreenFrame != targetScreenFrame else { return nil }
+        return targetVisibleFrame
+    }
+}
+
 enum PresentationLayout {
     static func metrics(in size: CGSize) -> PresentationLayoutMetrics {
         let width = max(1, size.width)

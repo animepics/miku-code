@@ -51,11 +51,26 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
         guard presentation.requestOpen() else { return }
         refreshScreenFrameFromPanel()
         let window = ensureWorkspaceWindow()
+        moveWorkspaceWindowToPanelDisplay(window)
         workspacePresentedAt = ProcessInfo.processInfo.systemUptime
         panel.orderOut(nil)
         guard ordersFront else { return }
         NSApplication.shared.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+    }
+
+    /// The workspace window is created once and reused across opens; present it
+    /// on the display the idle Miku currently occupies, not wherever it was
+    /// created.
+    private func moveWorkspaceWindowToPanelDisplay(_ window: WorkspaceWindow) {
+        guard let targetScreen = panel.screen ?? NSScreen.main else { return }
+        guard let frame = WorkspaceDisplayPlacement.frameForPresentation(
+            windowScreenFrame: window.screen?.frame,
+            targetScreenFrame: targetScreen.frame,
+            targetVisibleFrame: targetScreen.visibleFrame,
+            isFullScreen: window.styleMask.contains(.fullScreen)
+        ) else { return }
+        window.setFrame(frame, display: true)
     }
 
     /// Close requested by clicking the workspace Miku. The click that opened the
