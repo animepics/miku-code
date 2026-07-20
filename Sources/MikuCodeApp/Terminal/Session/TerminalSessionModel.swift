@@ -9,11 +9,17 @@ final class TerminalSessionModel: ObservableObject {
     @Published private(set) var isRunning = false
     @Published private(set) var isBracketedPasteEnabled = false
     var onInputDeliveryUpdate: ((TerminalInputDeliveryUpdate) -> Void)?
+    /// Fires after each non-empty output flush. Used by the agent workspace to
+    /// re-check run completion (the shell redrawing its prompt is itself output).
+    var onOutputFlush: (() -> Void)?
 
     private var buffer = TerminalBuffer(columns: 80, rows: 24)
     private var lifecycle = TerminalSessionLifecycle()
     private var process: PTYProcess?
     private var generation = 0
+    private var pendingFlush: Task<Void, Never>?
+    private var lastFlushInstant: ContinuousClock.Instant?
+    private static let minimumFlushInterval: Duration = .milliseconds(16) // ~60Hz
     private var lastSize: (columns: Int, rows: Int)?
     private var workingDirectory: String?
     private var pendingWorkingDirectoryInput = Data()
@@ -76,7 +82,7 @@ final class TerminalSessionModel: ObservableObject {
                     if pendingOutput.append(data) {
                         Task { @MainActor [weak self] in
                             guard self?.generation == currentGeneration else { return }
-                            self?.flushPendingOutput()
+                            self?.requestFlush()
                         }
                     }
                 },
@@ -210,7 +216,32 @@ final class TerminalSessionModel: ObservableObject {
         onInputDeliveryUpdate?(.sessionEnded)
     }
 
+    // Coalesces bursty PTY output to ~60Hz: flushes immediately when at least a
+    // frame has elapsed since the last flush, otherwise schedules a single deferred
+    // flush so an idle stream still drains promptly (within one frame). stop()/exit
+    // call flushPendingOutput() directly for a synchronous, lossless final drain.
+    private func requestFlush() {
+        guard pendingFlush == nil else { return }
+        let now = ContinuousClock.now
+        if let last = lastFlushInstant, last.duration(to: now) < Self.minimumFlushInterval {
+            let delay = Self.minimumFlushInterval - last.duration(to: now)
+            let currentGeneration = generation
+            pendingFlush = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: delay)
+                guard let self, !Task.isCancelled else { return }
+                self.pendingFlush = nil
+                guard self.generation == currentGeneration else { return }
+                self.flushPendingOutput()
+            }
+        } else {
+            flushPendingOutput()
+        }
+    }
+
     private func flushPendingOutput() {
+        pendingFlush?.cancel()
+        pendingFlush = nil
+        lastFlushInstant = ContinuousClock.now
         let batch = pendingOutput.takeAll()
         process?.resumeOutputReading()
         guard !batch.chunks.isEmpty else {
@@ -225,6 +256,18 @@ final class TerminalSessionModel: ObservableObject {
         }
         isBracketedPasteEnabled = batch.isBracketedPasteEnabled
         publishSnapshot()
+        onOutputFlush?()
+    }
+
+    /// True while a foreground command other than the interactive shell owns the
+    /// PTY. The agent workspace uses this (checked when output flushes) to detect
+    /// that an agent run has finished — the foreground process group returns to
+    /// the shell once the launched command exits. Read-only probe.
+    func isForegroundCommandRunning() -> Bool {
+        guard let process else { return false }
+        let foreground = process.foregroundProcessGroup()
+        guard foreground > 0 else { return false }
+        return foreground != process.shellProcessGroup
     }
 
     private func didExit(status: Int32) {
@@ -364,6 +407,7 @@ final class PendingTerminalOutputQueue: @unchecked Sendable {
     private var chunks: [Data] = []
     private var byteCount = 0
     private var hasDiscontinuity = false
+    private var droppedSinceLastRetained = false
     private var protocolState = TerminalProtocolState()
 
     init(maximumByteCount: Int = 1024 * 1024) {
@@ -384,6 +428,7 @@ final class PendingTerminalOutputQueue: @unchecked Sendable {
         chunks.removeAll(keepingCapacity: true)
         byteCount = 0
         hasDiscontinuity = false
+        droppedSinceLastRetained = false
         protocolState.reset(bracketedPasteEnabled: bracketedPasteEnabled)
     }
 
@@ -393,7 +438,17 @@ final class PendingTerminalOutputQueue: @unchecked Sendable {
         defer { lock.unlock() }
 
         let wasEmpty = byteCount == 0
-        guard data.count <= maximumByteCount - byteCount else { return false }
+        guard data.count <= maximumByteCount - byteCount else {
+            // Remember the drop: the retained stream now has a gap. Flag it on the
+            // next chunk we actually keep (below), so the parser resets across the
+            // discontinuity instead of decoding post-drop bytes as a continuation.
+            droppedSinceLastRetained = true
+            return false
+        }
+        if droppedSinceLastRetained {
+            hasDiscontinuity = true
+            droppedSinceLastRetained = false
+        }
         protocolState.consume(data)
         chunks.append(data)
         byteCount += data.count

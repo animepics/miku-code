@@ -8,20 +8,40 @@ enum TerminalAttributedText {
     ) -> NSAttributedString {
         let result = NSMutableAttributedString()
         var lineStarts: [Int: Int] = [:]
+        var attributeCache: [TerminalStyle: [NSAttributedString.Key: Any]] = [:]
+
+        func cachedAttributes(for style: TerminalStyle) -> [NSAttributedString.Key: Any] {
+            if let cached = attributeCache[style] { return cached }
+            let computed = attributes(for: style)
+            attributeCache[style] = computed
+            return computed
+        }
 
         for (offset, line) in page.lines.enumerated() {
             let sourceLine = page.sourceRange.lowerBound + offset
             lineStarts[sourceLine] = result.length
+            var runGlyphs = ""
+            var runStyle: TerminalStyle?
             for cell in line.cells {
+                if let runStyle, runStyle == cell.style {
+                    runGlyphs += cell.glyph
+                } else {
+                    if let runStyle {
+                        result.append(
+                            NSAttributedString(string: runGlyphs, attributes: cachedAttributes(for: runStyle))
+                        )
+                    }
+                    runGlyphs = cell.glyph
+                    runStyle = cell.style
+                }
+            }
+            if let runStyle {
                 result.append(
-                    NSAttributedString(
-                        string: cell.glyph,
-                        attributes: attributes(for: cell.style)
-                    )
+                    NSAttributedString(string: runGlyphs, attributes: cachedAttributes(for: runStyle))
                 )
             }
             if offset + 1 < page.lines.count {
-                result.append(NSAttributedString(string: "\n", attributes: attributes(for: .default)))
+                result.append(NSAttributedString(string: "\n", attributes: cachedAttributes(for: .default)))
             }
         }
 
@@ -121,5 +141,32 @@ enum TerminalAttributedText {
             }
             return .white
         }
+    }
+}
+
+// Retroactive Hashable conformance so full styles (including rgb colors) can key
+// the per-page attribute cache. Declared here rather than synthesized because the
+// conformance lives in a different file from the type declarations.
+extension TerminalColor: Hashable {
+    func hash(into hasher: inout Hasher) {
+        switch self {
+        case let .ansi(index):
+            hasher.combine(0)
+            hasher.combine(index)
+        case let .rgb(red, green, blue):
+            hasher.combine(1)
+            hasher.combine(red)
+            hasher.combine(green)
+            hasher.combine(blue)
+        }
+    }
+}
+
+extension TerminalStyle: Hashable {
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(foreground)
+        hasher.combine(background)
+        hasher.combine(isBold)
+        hasher.combine(isInverse)
     }
 }

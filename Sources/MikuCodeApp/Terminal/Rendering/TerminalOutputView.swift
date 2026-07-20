@@ -49,7 +49,8 @@ struct SelectableTerminalOutput: NSViewRepresentable {
                 searchResults: searchResults,
                 activeMatchIndex: activeSearchMatchIndex
             ),
-            cursor: cursor
+            cursor: cursor,
+            pageIndex: page.pageIndex
         )
         host.requestTerminalFocus(requestID: focusRequestID)
     }
@@ -70,6 +71,8 @@ final class TerminalOutputHostView: NSView {
     private var pendingFocusRequestID = 0
     private var lastRenderedViewport: (size: CGSize, backingScale: CGFloat)?
     private var lastReportedGridSize: (columns: Int, rows: Int)?
+    private var lastDisplayedPageIndex: Int?
+    private let lineHeightMeasurer = NSLayoutManager()
 
     private(set) var renderingBackend: TerminalRenderingBackend
     var onPageUp: (() -> Void)? { didSet { textView.onPageUp = onPageUp } }
@@ -114,12 +117,16 @@ final class TerminalOutputHostView: NSView {
         renderCurrentTextIfViewportChanged()
 
         let font = NSFont.monospacedSystemFont(ofSize: MikuVisualTokens.terminalFontSize, weight: .regular)
+        // Line pitch derives from the font's natural line height (the same value the
+        // Metal/AppKit text paths lay out with) instead of a hardcoded token, so cursor
+        // placement and rows math stay consistent if the font size ever changes.
+        let lineHeight = lineHeightMeasurer.defaultLineHeight(for: font)
         cursorView.update(
-            cellSize: CGSize(width: font.maximumAdvancement.width, height: MikuVisualTokens.terminalCellLineHeight),
+            cellSize: CGSize(width: font.maximumAdvancement.width, height: lineHeight),
             padding: CGSize(width: MikuVisualTokens.terminalPaddingX, height: MikuVisualTokens.terminalPaddingY)
         )
         let columns = max(20, Int((bounds.width - MikuVisualTokens.terminalPaddingX * 2) / max(1, font.maximumAdvancement.width)))
-        let rows = max(5, Int((bounds.height - MikuVisualTokens.terminalPaddingY * 2) / MikuVisualTokens.terminalCellLineHeight))
+        let rows = max(5, Int((bounds.height - MikuVisualTokens.terminalPaddingY * 2) / lineHeight))
         let gridSize = (columns, rows)
         guard lastReportedGridSize?.columns != columns || lastReportedGridSize?.rows != rows else {
             return
@@ -132,6 +139,7 @@ final class TerminalOutputHostView: NSView {
         super.viewDidChangeBackingProperties()
         lastRenderedViewport = nil
         renderCurrentTextIfViewportChanged()
+        cursorView.updateBackingScale(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
     }
 
     override func viewDidMoveToWindow() {
@@ -172,8 +180,15 @@ final class TerminalOutputHostView: NSView {
         }
     }
 
-    func update(attributedText: NSAttributedString, cursor: TerminalCursor? = nil) {
+    func update(attributedText: NSAttributedString, cursor: TerminalCursor? = nil, pageIndex: Int = 0) {
         cursorView.update(cursor: cursor)
+        // Only reset scroll when the displayed page actually changes; live streaming
+        // output on the same page must not fight the user's manual scroll each tick.
+        let pageChanged = lastDisplayedPageIndex != pageIndex
+        lastDisplayedPageIndex = pageIndex
+        if pageChanged {
+            scrollView.contentView.scroll(to: .zero)
+        }
         guard !(lastAttributedText?.isEqual(to: attributedText) ?? false) else { return }
         let storedText = NSAttributedString(attributedString: attributedText)
         lastAttributedText = storedText
@@ -186,7 +201,6 @@ final class TerminalOutputHostView: NSView {
             textView.textStorage?.setAttributedString(storedText)
         }
         textView.restoreSelection(selection, textLength: storedText.length)
-        scrollView.contentView.scroll(to: .zero)
     }
 
     private func configureSubviews() {

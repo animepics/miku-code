@@ -12,6 +12,7 @@ struct AgentWorkspaceView: View {
     let rendererPolicy: TerminalRendererPolicy
     @FocusState private var isPromptFocused: Bool
     @State private var isRimBreathing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { proxy in
@@ -34,6 +35,7 @@ struct AgentWorkspaceView: View {
         }
         .onAppear {
             isPromptFocused = true
+            guard !reduceMotion else { return }
             withAnimation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true)) {
                 isRimBreathing = true
             }
@@ -56,7 +58,12 @@ struct AgentWorkspaceView: View {
                     workspace.isTerminalPresented.toggle()
                 }
                 if workspace.isTerminalPresented {
+                    // Yield SwiftUI first responder so the terminal NSTextView can
+                    // take focus without @FocusState stealing it back.
+                    isPromptFocused = false
                     onTerminalFocus()
+                } else {
+                    isPromptFocused = true
                 }
             }
             HeaderIconButton(
@@ -97,8 +104,10 @@ struct AgentWorkspaceView: View {
                     WorkspaceWelcome()
                         .padding(.top, 42)
                 } else {
-                    ForEach(workspace.submittedPrompts) { prompt in
-                        AgentPromptCard(prompt: prompt, status: "sent")
+                    ForEach(Array(workspace.submittedPrompts.enumerated()), id: \.element.id) { index, prompt in
+                        let isCurrentRun = index == workspace.submittedPrompts.count - 1
+                            && workspace.runLifecycle == .running
+                        AgentPromptCard(prompt: prompt, status: isCurrentRun ? "running" : "sent")
                     }
                     if let prompt = workspace.pendingPrompt {
                         AgentPromptCard(prompt: prompt, status: "sending")
@@ -232,19 +241,21 @@ struct AgentWorkspaceView: View {
         .background(AgentWorkspacePalette.terminal)
         .overlay(alignment: .top) { Rectangle().fill(AgentWorkspacePalette.hairline).frame(height: 1) }
         .transition(.move(edge: .bottom).combined(with: .opacity))
-        .onTapGesture(perform: onTerminalFocus)
     }
 
     private var canSubmit: Bool {
         terminalSession.isRunning
             && workspace.provider.supportsApproval
-            && !workspace.isAwaitingPromptDelivery
+            && workspace.isRunGateOpen
             && !workspace.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func submit() {
         guard canSubmit else { return }
         workspace.submit(to: terminalSession)
+        // Hand first responder to the terminal so the running agent owns keyboard
+        // input; @FocusState must release or it can reclaim the NSTextView.
+        isPromptFocused = false
         onTerminalFocus()
     }
 }

@@ -42,6 +42,12 @@ final class TerminalCursorView: NSView {
         needsDisplay = true
     }
 
+    func updateBackingScale(_ scale: CGFloat) {
+        guard layer?.contentsScale != scale else { return }
+        layer?.contentsScale = scale
+        needsDisplay = true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let cursor else { return }
         let rect = CGRect(

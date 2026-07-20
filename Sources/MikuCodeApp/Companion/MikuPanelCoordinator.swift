@@ -288,7 +288,13 @@ final class OverlayHitTestView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         let fallbackRegion = PresentationLayout.metrics(in: bounds.size).idleEntryFrame
         let activeRegion = interactiveRegion.isEmpty ? fallbackRegion : interactiveRegion
-        if idlePassthroughEnabled, !activeRegion.contains(point) {
+        // `point` arrives in the superview's (unflipped, bottom-left) space, but
+        // interactiveRegion lives in this flipped view's space. Convert for the
+        // containment check only — otherwise the region is vertically mirrored
+        // and clicks on idle Miku pass straight through. super.hitTest still
+        // needs the original, unconverted point.
+        let localPoint = superview.map { convert(point, from: $0) } ?? point
+        if idlePassthroughEnabled, !activeRegion.contains(localPoint) {
             return nil
         }
         return super.hitTest(point)

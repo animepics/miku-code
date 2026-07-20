@@ -50,6 +50,71 @@ final class TerminalMetalRendererTests: XCTestCase {
         XCTAssertFalse(metalView.autoResizeDrawable)
     }
 
+    func testRendererReusesTextureUntilLayoutChanges() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("No Metal device is available on this Mac")
+        }
+        let renderer = try XCTUnwrap(TerminalMetalRenderer(device: device))
+        let viewport = CGSize(width: 120, height: 40)
+
+        XCTAssertTrue(
+            renderer.render(
+                attributedText: NSAttributedString(string: "first frame"),
+                viewportSize: viewport,
+                backingScale: 2
+            )
+        )
+        let firstTexture = try XCTUnwrap(renderer.textureForTesting) as AnyObject
+
+        XCTAssertTrue(
+            renderer.render(
+                attributedText: NSAttributedString(string: "second frame content"),
+                viewportSize: viewport,
+                backingScale: 2
+            )
+        )
+        let reusedTexture = try XCTUnwrap(renderer.textureForTesting) as AnyObject
+        XCTAssertTrue(
+            firstTexture === reusedTexture,
+            "Content-only updates at the same layout must reuse the texture via replace()"
+        )
+
+        XCTAssertTrue(
+            renderer.render(
+                attributedText: NSAttributedString(string: "third frame"),
+                viewportSize: CGSize(width: 200, height: 40),
+                backingScale: 2
+            )
+        )
+        let reallocatedTexture = try XCTUnwrap(renderer.textureForTesting) as AnyObject
+        XCTAssertFalse(
+            reusedTexture === reallocatedTexture,
+            "A layout change must reallocate the texture"
+        )
+    }
+
+    func testRendererSkipsWorkWhenTextAndLayoutAreUnchanged() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("No Metal device is available on this Mac")
+        }
+        let renderer = try XCTUnwrap(TerminalMetalRenderer(device: device))
+        let viewport = CGSize(width: 120, height: 40)
+        let attributedText = NSAttributedString(string: "stable content")
+
+        XCTAssertTrue(
+            renderer.render(attributedText: attributedText, viewportSize: viewport, backingScale: 2)
+        )
+        let firstTexture = try XCTUnwrap(renderer.textureForTesting) as AnyObject
+        let layout = renderer.textureLayout
+
+        XCTAssertTrue(
+            renderer.render(attributedText: attributedText, viewportSize: viewport, backingScale: 2)
+        )
+        let sameTexture = try XCTUnwrap(renderer.textureForTesting) as AnyObject
+        XCTAssertTrue(firstTexture === sameTexture)
+        XCTAssertEqual(layout, renderer.textureLayout)
+    }
+
     func testHostFallsBackWhenRendererCannotCreateTexture() {
         let renderer = FailingTerminalRenderer()
         let host = TerminalOutputHostView(

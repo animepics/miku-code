@@ -76,6 +76,41 @@ final class AppShellPolicyTests: XCTestCase {
         XCTAssertTrue(root.hitTest(CGPoint(x: 200, y: 200)) === hostedContent)
     }
 
+    func testIdleHitTestConvertsClickIntoFlippedRegionSpace() throws {
+        // Install the overlay in a real window under an unflipped superview so
+        // hitTest receives points in bottom-left superview space, exactly as
+        // AppKit delivers them. The region hugs the TOP of the flipped overlay,
+        // so Miku's true on-screen click and its vertical mirror land on
+        // opposite sides of it — diverging only once hitTest converts the
+        // incoming point into this flipped view's space.
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        let container = try XCTUnwrap(window.contentView)
+        let root = OverlayHitTestView(frame: container.bounds)
+        let hostedContent = NSView(frame: root.bounds)
+        root.addSubview(hostedContent)
+        container.addSubview(root)
+        root.idlePassthroughEnabled = true
+        root.interactiveRegion = CGRect(x: 600, y: 40, width: 160, height: 120)
+
+        // Region center (680, 100) in the overlay's flipped space maps to the
+        // superview point (680, 600 - 100) = (680, 500): Miku's real position.
+        XCTAssertTrue(
+            root.hitTest(CGPoint(x: 680, y: 500)) === hostedContent,
+            "A click at Miku's real on-screen position must hit the overlay."
+        )
+        // The vertically mirrored point (680, 100) only matches when the region
+        // is read in the wrong (unconverted) space.
+        XCTAssertNil(
+            root.hitTest(CGPoint(x: 680, y: 100)),
+            "The vertically mirrored point must pass through, not hit Miku."
+        )
+    }
+
     func testDockRevealPromotesOnlyIdleMikuUntilTheAppLosesFocus() {
         let coordinator = MikuPanelCoordinator(
             screenFrame: CGRect(x: 0, y: 0, width: 1_280, height: 800),

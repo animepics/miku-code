@@ -138,8 +138,6 @@ struct TerminalPanel: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Local shell terminal")
         .accessibilityHint("Direct keyboard input. Output is selectable.")
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onFocus)
     }
 
     private var visibleCursor: TerminalCursor? {

@@ -15,7 +15,12 @@ final class TerminalMetalRenderer: NSObject, TerminalOutputRendering, MTKViewDel
     private let commandQueue: any MTLCommandQueue
     private let pipeline: any MTLRenderPipelineState
     private var texture: (any MTLTexture)?
+    private var context: CGContext?
     private var renderedText: NSAttributedString?
+
+    /// Exposed for tests to assert the texture is reused across content-only
+    /// updates and only reallocated when the layout changes.
+    var textureForTesting: (any MTLTexture)? { texture }
 
     static func makeDefault() -> TerminalMetalRenderer? {
         guard let device = TerminalMetalCapability.defaultDevice() else { return nil }
@@ -57,19 +62,44 @@ final class TerminalMetalRenderer: NSObject, TerminalOutputRendering, MTKViewDel
         ) else {
             return viewportSize.width <= 0 || viewportSize.height <= 0
         }
-        if textureLayout == layout,
-           renderedText?.isEqual(to: attributedText) == true {
+        // The host (`TerminalOutputHostView.update`) already dedupes content via
+        // `isEqual` and, on any content change, forwards a freshly built immutable
+        // `NSAttributedString(attributedString:)` snapshot. Because that instance is
+        // immutable and never reused for different content, object identity is a
+        // sufficient (and cheaper) skip check — no second content comparison or
+        // defensive copy is needed here.
+        if textureLayout == layout, renderedText === attributedText {
             return true
         }
-        guard let texture = makeTexture(
+
+        // Reallocate the CGContext + MTLTexture only when the layout (dimensions or
+        // rasterScale/backing scale) changes; otherwise reuse them and update via
+        // `texture.replace`.
+        if textureLayout != layout || context == nil || texture == nil {
+            guard let context = makeContext(layout: layout),
+                  let texture = makeTexture(layout: layout)
+            else { return false }
+            self.context = context
+            self.texture = texture
+        }
+        guard let context, let texture else { return false }
+
+        rasterize(
             attributedText: attributedText,
             viewportSize: viewportSize,
-            layout: layout
-        ) else { return false }
+            layout: layout,
+            into: context
+        )
+        guard let bytes = context.data else { return false }
+        texture.replace(
+            region: MTLRegionMake2D(0, 0, layout.width, layout.height),
+            mipmapLevel: 0,
+            withBytes: bytes,
+            bytesPerRow: layout.width * 4
+        )
 
-        self.texture = texture
         textureLayout = layout
-        renderedText = NSAttributedString(attributedString: attributedText)
+        renderedText = attributedText
         metalView.drawableSize = CGSize(width: layout.width, height: layout.height)
         metalView.setNeedsDisplay(metalView.bounds)
         return true
@@ -97,25 +127,41 @@ final class TerminalMetalRenderer: NSObject, TerminalOutputRendering, MTKViewDel
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
-    private func makeTexture(
+    private func makeContext(layout: TerminalTextureLayout) -> CGContext? {
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        return CGContext(
+            data: nil,
+            width: layout.width,
+            height: layout.height,
+            bitsPerComponent: 8,
+            bytesPerRow: layout.width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+                | CGBitmapInfo.byteOrder32Little.rawValue
+        )
+    }
+
+    private func makeTexture(layout: TerminalTextureLayout) -> (any MTLTexture)? {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm,
+            width: layout.width,
+            height: layout.height,
+            mipmapped: false
+        )
+        descriptor.storageMode = .managed
+        descriptor.usage = .shaderRead
+        return device.makeTexture(descriptor: descriptor)
+    }
+
+    private func rasterize(
         attributedText: NSAttributedString,
         viewportSize: CGSize,
-        layout: TerminalTextureLayout
-    ) -> (any MTLTexture)? {
-        let bytesPerRow = layout.width * 4
-        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(
-                  data: nil,
-                  width: layout.width,
-                  height: layout.height,
-                  bitsPerComponent: 8,
-                  bytesPerRow: bytesPerRow,
-                  space: colorSpace,
-                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
-                      | CGBitmapInfo.byteOrder32Little.rawValue
-              )
-        else { return nil }
-
+        layout: TerminalTextureLayout,
+        into context: CGContext
+    ) {
+        // Bracket the CTM mutations with save/restore so a reused context never
+        // accumulates transforms across frames.
+        context.saveGState()
         context.clear(CGRect(x: 0, y: 0, width: layout.width, height: layout.height))
         context.translateBy(x: 0, y: CGFloat(layout.height))
         context.scaleBy(x: layout.rasterScale, y: -layout.rasterScale)
@@ -132,25 +178,7 @@ final class TerminalMetalRenderer: NSObject, TerminalOutputRendering, MTKViewDel
             options: [.usesLineFragmentOrigin, .usesFontLeading]
         )
         NSGraphicsContext.restoreGraphicsState()
-
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .bgra8Unorm,
-            width: layout.width,
-            height: layout.height,
-            mipmapped: false
-        )
-        descriptor.storageMode = .managed
-        descriptor.usage = .shaderRead
-        guard let texture = device.makeTexture(descriptor: descriptor),
-              let bytes = context.data
-        else { return nil }
-        texture.replace(
-            region: MTLRegionMake2D(0, 0, layout.width, layout.height),
-            mipmapLevel: 0,
-            withBytes: bytes,
-            bytesPerRow: bytesPerRow
-        )
-        return texture
+        context.restoreGState()
     }
 
     private static func makePipeline(device: any MTLDevice) -> (any MTLRenderPipelineState)? {

@@ -1,0 +1,7 @@
+{
+  "tool_name": "Read",
+  "tool_input_preview": "{\"file_path\":\"/Users/khope@sionic.ai/Desktop/khope/mikucode/Sources/MikuCodeApp/Terminal/Core/TerminalProtocolState.swift\"}",
+  "error": "File does not exist. Note: your current working directory is /Users/khope@sionic.ai/Desktop/khope/mikucode.",
+  "timestamp": "2026-07-20T02:13:16.710Z",
+  "retry_count": 1
+}
