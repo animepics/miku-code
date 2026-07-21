@@ -136,9 +136,9 @@ final class MikuPanelCoordinator: NSObject, NSWindowDelegate {
     func shutdown() {
         _ = presentation.requestClose()
         // Termination does not run the closing animation task, so stop the
-        // threads directly: each terminal saves its snapshot and the store
-        // persists the thread index.
-        sessionStore.stop()
+        // threads directly: each terminal saves its snapshot, active agent
+        // runs are cancelled, and the store persists the thread index.
+        sessionStore.terminate()
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
