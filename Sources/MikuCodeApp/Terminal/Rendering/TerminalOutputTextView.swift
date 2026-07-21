@@ -132,6 +132,30 @@ final class TerminalOutputTextView: NSTextView {
         super.mouseDown(with: event)
     }
 
+    private var scrollAccumulator = TerminalScrollAccumulator()
+
+    /// The terminal renders fixed pages, so wheel/trackpad scrolling steps
+    /// through history page by page instead of moving the text view.
+    override func scrollWheel(with event: NSEvent) {
+        if event.phase == .began {
+            scrollAccumulator.reset()
+        }
+        // Legacy line-based wheels report small line deltas; scale them into
+        // point space so one physical notch is a meaningful fraction of a step.
+        let delta = event.hasPreciseScrollingDeltas
+            ? event.scrollingDeltaY
+            : event.scrollingDeltaY * 16
+        let steps = scrollAccumulator.steps(adding: delta)
+        guard steps != 0 else { return }
+        for _ in 0 ..< abs(steps) {
+            if steps > 0 {
+                onPageUp?()
+            } else {
+                onPageDown?()
+            }
+        }
+    }
+
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 116 {
             onPageUp?()

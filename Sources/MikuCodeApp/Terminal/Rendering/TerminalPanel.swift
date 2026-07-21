@@ -156,6 +156,10 @@ struct TerminalPanel: View {
         followsLatestPage = true
         activeSearchMatchIndex = nil
         activeSearchMatchIdentity = nil
+        // Clearing wipes the whole buffer, including the shell's prompt line —
+        // nudge the shell to repaint (zsh/bash clear-screen on Ctrl-L) so the
+        // terminal never sits fully blank after ⌘K.
+        session.sendRawInput(Data([0x0C]))
     }
 
     private func movePage(by delta: Int) {

@@ -6,6 +6,35 @@ import XCTest
 final class TerminalPagingTests: XCTestCase {
     private let lines = (0 ..< 7).map { TerminalLine(text: "line \($0)") }
 
+    func testScrollAccumulatorTurnsDeltasIntoPageSteps() {
+        var accumulator = TerminalScrollAccumulator(stepThreshold: 48)
+
+        // Small deltas carry over until they add up to one step.
+        XCTAssertEqual(accumulator.steps(adding: 20), 0)
+        XCTAssertEqual(accumulator.steps(adding: 20), 0)
+        XCTAssertEqual(accumulator.steps(adding: 20), 1)
+
+        // A large flick produces multiple steps at once, keeping the remainder.
+        XCTAssertEqual(accumulator.steps(adding: 110), 2)
+        XCTAssertEqual(accumulator.steps(adding: 22), 1)
+
+        // Scrolling down yields negative steps.
+        XCTAssertEqual(accumulator.steps(adding: -96), -2)
+    }
+
+    func testScrollAccumulatorDropsOppositeRemainderOnDirectionChange() {
+        var accumulator = TerminalScrollAccumulator(stepThreshold: 48)
+
+        XCTAssertEqual(accumulator.steps(adding: 40), 0)
+        // Reversing direction must not be dampened by the leftover +40.
+        XCTAssertEqual(accumulator.steps(adding: -48), -1)
+
+        accumulator.reset()
+        XCTAssertEqual(accumulator.steps(adding: 47), 0)
+        accumulator.reset()
+        XCTAssertEqual(accumulator.steps(adding: 1), 0)
+    }
+
     func testPageSlicesClampAndReportIndices() {
         let first = TerminalPager.page(lines: lines, requestedPage: -2, pageSize: 3)
         XCTAssertEqual(first.pageIndex, 0)
