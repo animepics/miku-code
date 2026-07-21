@@ -254,7 +254,7 @@ final class WorkspaceSessionStoreTests: XCTestCase {
         XCTAssertEqual(spy.cancelCount, 1)
     }
 
-    func testStopCancelsActiveAgentRunsInAllSessions() throws {
+    func testWorkspaceCloseKeepsActiveAgentRunsAlive() throws {
         let spy = StoreRunnerSpy()
         let store = WorkspaceSessionStore(
             repository: WorkspaceSessionsRepository(directoryURL: nil),
@@ -265,7 +265,26 @@ final class WorkspaceSessionStoreTests: XCTestCase {
         entry.agent.prompt = "long run"
         entry.agent.submit(workingDirectory: nil)
 
+        // Closing the workspace must not kill the run — it keeps streaming and
+        // the transcript is waiting when the workspace reopens.
         store.stop()
+
+        XCTAssertEqual(spy.cancelCount, 0)
+        XCTAssertEqual(entry.agent.runLifecycle, .running)
+    }
+
+    func testAppTerminationCancelsActiveAgentRunsInAllSessions() throws {
+        let spy = StoreRunnerSpy()
+        let store = WorkspaceSessionStore(
+            repository: WorkspaceSessionsRepository(directoryURL: nil),
+            shell: "/bin/sh",
+            makeAgent: { AgentWorkspaceModel(makeRunner: { _, _ in spy.makeRunner() }) }
+        )
+        let entry = store.createSession()
+        entry.agent.prompt = "long run"
+        entry.agent.submit(workingDirectory: nil)
+
+        store.terminate()
 
         XCTAssertEqual(spy.cancelCount, 1)
     }

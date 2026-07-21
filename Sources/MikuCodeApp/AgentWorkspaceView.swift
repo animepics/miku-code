@@ -1000,6 +1000,7 @@ private struct AgentPromptCard: View {
             Text(prompt.text)
                 .font(.system(size: 14, weight: .regular))
                 .foregroundStyle(.white)
+                .textSelection(.enabled)
         }
         .padding(15)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1128,9 +1129,17 @@ private struct RunNoticeRow: View {
     let notice: AgentRunNotice
 
     var body: some View {
-        Label(notice.text, systemImage: notice.isError ? "exclamationmark.circle" : "info.circle")
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(notice.isError ? AgentWorkspacePalette.error : AgentWorkspacePalette.muted)
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: notice.isError ? "exclamationmark.circle" : "info.circle")
+                .font(.system(size: 11, weight: .medium))
+            // Error notices carry CLI diagnostics the user needs to copy out
+            // (version mismatches, denied tools), so the text is selectable.
+            Text(notice.text)
+                .font(.system(size: 11, weight: .medium))
+                .textSelection(.enabled)
+        }
+        .foregroundStyle(notice.isError ? AgentWorkspacePalette.error : AgentWorkspacePalette.muted)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

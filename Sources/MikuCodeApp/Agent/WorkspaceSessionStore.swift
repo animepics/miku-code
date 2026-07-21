@@ -327,12 +327,20 @@ extension WorkspaceSessionStore: PresentationTerminalLifecycle {
         selected?.terminal.start()
     }
 
+    /// Closing the workspace stops the shells (saving their snapshots) but
+    /// deliberately keeps agent runs alive: the models stay resident, so a run
+    /// keeps streaming into its transcript and the result is waiting when the
+    /// workspace reopens.
     func stop() {
         isStarted = false
-        sessions.forEach { entry in
-            entry.agent.cancelRun()
-            entry.terminal.stop()
-        }
+        sessions.forEach { $0.terminal.stop() }
         persist()
+    }
+
+    /// App termination: additionally cancel active agent runs — once the app
+    /// exits nothing can observe or stop those subprocesses.
+    func terminate() {
+        sessions.forEach { $0.agent.cancelRun() }
+        stop()
     }
 }
